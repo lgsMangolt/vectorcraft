@@ -1,0 +1,77 @@
+# Windows desktop CDR fork
+
+Updated: 2026-11-04. Experimental local build; the CDR import limitations in
+[cdr-import.md](cdr-import.md) apply to the desktop window as well as MCP.
+
+The official VectorCraft executable does not acquire a new importer when this
+repository or the fork's CLI is updated. Build and launch this fork's desktop
+executable to get CorelDRAW (`*.cdr`) in **File > Open**, including the initial
+**All readable files** filter.
+
+## Local build
+
+With the MSVC Rust toolchain and Windows SDK installed, from this checkout:
+
+```powershell
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+$env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS = 'false'
+$env:CARGO_INCREMENTAL = '0'
+$env:CARGO_BUILD_JOBS = '4'
+$env:VECTORCRAFT_REQUIRE_WINRES = '1'
+cargo build --locked -p vectorcraft
+```
+
+This produces `target/debug/vectorcraft.exe`. Dependencies retain this workspace's
+development optimizations. Disabling debug assertions also selects the Windows GUI
+subsystem, so launching the app does not create a console. It is a local development
+build, not a signed upstream installer or a production release.
+
+## Separate per-user installation
+
+The local installation uses `%LOCALAPPDATA%/Programs/VectorCraftFork/desktop-cdr`
+with the executable, licence notices and a `portable.txt` marker. A pre-created
+`VectorCraftData` directory keeps this installation's preferences and recovery
+files separate from the official application's profile. Keep that directory when
+updating the executable.
+
+Use the **VectorCraft CDR Fork** shortcut on the desktop or Start menu. Its
+`--new-instance` argument avoids handing a file to an already running official
+VectorCraft window. Open CDR through this shortcut's window; the older official
+shortcut still launches the older application.
+
+CDR is intentionally excluded from OS file associations in this experimental
+fork. Importing through Open or Place is supported; changing CorelDRAW's default
+file handler is outside this installation. Save edits as a new VectorCraft file
+or another supported export, because writing CDR is not implemented.
+
+The local installation receipt records the executable SHA-256 and source revision.
+User drawings, rendered previews, installation paths and local receipts stay
+outside the repository.
+
+## Fork identity and native control (local setup, 2026-11-05)
+
+The desktop and Start menu shortcut named **Fork** uses a separate original generated
+icon and starts the existing desktop control channel on `127.0.0.1:18979`.
+Automated reads are limited to Downloads and the print-job directory, and automated
+writes to the print-job directory; direct user interaction is not restricted. The
+Codex VectorCraft MCP configuration connects to that window explicitly rather than
+starting an independent headless session. Open Fork before starting or restarting
+Codex. Local applications can connect to this unauthenticated loopback control
+port while Fork runs; the file roots limit file access but do not authenticate peers.
+Do not enable this channel on an untrusted shared computer. The MCP has no authority
+to print by itself beyond the actions exposed by the application.
+
+The visible in-app name, title and embedded icon use the new Fork identity in source.
+The installed executable must be rebuilt and replaced before those internal changes
+are visible. The prior CDR text-outline importer fix is included in the separately
+installed build, and its limitations remain in `cdr-import.md`.
+
+Legal reference check for this local personalisation: the selective software-law
+source was unavailable, so no legal compliance conclusion or trademark-clearance
+claim was made. Review source and brand availability before external distribution.
+
+The Fork mark is painted in the editor's own top bar regardless of whether the
+Windows title bar is enabled, and in Help > About; the About title and product
+name identify Fork. The small mark uses a dark background and a high-contrast
+white branching symbol with restrained cyan and orange accents. The logo change
+only takes effect in a newly built and opened executable.

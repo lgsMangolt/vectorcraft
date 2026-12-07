@@ -50,6 +50,68 @@ pub fn discord_button(app: &mut VectorcraftApp, ui: &mut Ui, large: bool) -> egu
     resp
 }
 
+/// A phone number configured beside the desktop executable, never read from a document.
+#[cfg(not(target_arch = "wasm32"))]
+fn support_number() -> Option<&'static str> {
+    static NUMBER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NUMBER
+        .get_or_init(|| {
+            let path = std::env::current_exe().ok()?.parent()?.join("support-whatsapp.txt");
+            let number = std::fs::read_to_string(path).ok()?;
+            let number = number.trim();
+            if (10..=15).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit()) { Some(number.to_owned()) } else { None }
+        })
+        .as_deref()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn support_number() -> Option<&'static str> {
+    None
+}
+
+/// Only configured digits enter this URL; the message is fixed and already percent-encoded.
+fn support_url(number: &str) -> String {
+    format!("https://wa.me/{number}?text=Ol%C3%A1%21%20Vim%20pelo%20Fork%20e%20preciso%20de%20ajuda%20com%3A%20")
+}
+
+/// Configured support replaces the app-bar community button; absent configuration keeps it usable.
+pub fn support_width(ui: &Ui) -> f32 {
+    if support_number().is_some() {
+        ui.painter().layout_no_wrap("WhatsApp".into(), egui::FontId::proportional(12.0), Color32::PLACEHOLDER).size().x + 34.8
+    } else {
+        discord_width(ui, false)
+    }
+}
+
+pub fn support_button(app: &mut VectorcraftApp, ui: &mut Ui) {
+    let Some(number) = support_number() else {
+        discord_button(app, ui, false);
+        return;
+    };
+    // Draw the chat and handset as vector shapes, keeping them sharp at any display scale.
+    let height = 24.0;
+    let text = ui.painter().layout_no_wrap("WhatsApp".into(), egui::FontId::proportional(12.0), Color32::PLACEHOLDER);
+    let (rect, response) = ui.allocate_exact_size(vec2(support_width(ui), height), Sense::click());
+    let tokens = Tokens::get(ui.ctx());
+    ui.painter().rect_filled(rect, CornerRadius::same(6), if response.hovered() { tokens.hover } else { tokens.button });
+    let center = rect.left_center() + vec2(13.0, 0.0);
+    let green = Color32::from_rgb(0x25, 0xD3, 0x66);
+    ui.painter().circle_filled(center, 7.0, green);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![center + vec2(-5.5, 3.0), center + vec2(-6.0, 7.0), center + vec2(-2.0, 5.5)],
+        green,
+        egui::Stroke::NONE,
+    ));
+    let handset =
+        [(-2.5, -3.0), (-3.2, -1.7), (-2.6, 0.0), (-1.0, 1.7), (0.8, 2.7), (2.5, 2.3)].into_iter().map(|(x, y)| center + vec2(x, y)).collect();
+    ui.painter().add(egui::Shape::line(handset, egui::Stroke::new(1.6, Color32::WHITE)));
+    ui.painter().galley(rect.left_center() + vec2(25.0, -text.size().y / 2.0), text, tokens.text);
+    let response = response.on_hover_text("Pedir ajuda pelo WhatsApp");
+    if response.clicked() && app.refuse_automation("support.whatsapp").is_ok() {
+        app.open_url(&support_url(number));
+    }
+}
+
 /// One link row: icon, label, opens the command's URL.
 fn link(app: &mut VectorcraftApp, ui: &mut Ui, icon: &str, label: &str, cmd: &str, url: &str) {
     let t = Tokens::get(ui.ctx());
@@ -76,6 +138,14 @@ pub fn links(app: &mut VectorcraftApp, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whatsapp_link_identifies_fork_and_leaves_room_for_the_question() {
+        assert_eq!(
+            support_url("5511999999999"),
+            "https://wa.me/5511999999999?text=Ol%C3%A1%21%20Vim%20pelo%20Fork%20e%20preciso%20de%20ajuda%20com%3A%20"
+        );
+    }
 
     #[test]
     fn link_clicks_open_the_right_urls() {

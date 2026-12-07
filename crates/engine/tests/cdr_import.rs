@@ -12,6 +12,8 @@ fn cdr_is_advertised_read_only_and_bad_import_is_transactional() {
     let format = vectorcraft_engine::cmd::fileio::format("cdr").unwrap();
     assert!(format.read);
     assert!(!format.write);
+    assert!(vectorcraft_engine::cmd::fileio::open_filters().any(|(_, extensions)| extensions.contains(&"cdr")));
+    assert!(vectorcraft_engine::cmd::fileio::UNASSOCIATED_EXTS.contains(&"cdr"));
     session.execute("file.new", &json!({"width": 120, "height": 80})).unwrap();
     let before = session.doc().unwrap().doc.clone();
     let data = vectorcraft_format::base64_encode(b"not a drawing");

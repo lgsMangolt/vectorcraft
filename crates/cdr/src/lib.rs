@@ -50,6 +50,9 @@ pub fn import(bytes: &[u8], title: &str) -> Result<Imported, Error> {
         }
     }
     check_archive(bytes)?;
+    // TraceDraw's SVG exporter turns text into paths through callbacks installed by its text
+    // engine. Without these callbacks it emits placeholder rectangles instead of glyphs.
+    tracedraw_text::install();
     let (source, report) = tracedraw_cdr::open_bytes(bytes, title).map_err(|e| Error::Invalid(e.to_string()))?;
     if report.pages == 0 {
         return Err(Error::Invalid("no readable drawing pages".into()));

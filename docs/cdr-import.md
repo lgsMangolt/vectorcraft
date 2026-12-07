@@ -22,6 +22,8 @@ vectorcraft-cli convert drawing.cdr drawing.pdf
 
 The installed upstream 0.21.0 executable remains separate and does not acquire this
 feature merely because this source checkout exists.
+For the separate Windows desktop build and its own shortcut/profile, see
+[windows-cdr-fork.md](windows-cdr-fork.md).
 
 ## Fidelity and budgets
 
@@ -73,8 +75,32 @@ Verified locally on Windows x64, 2026-11-04:
   the complete shared GitHub gate remains required before a release.
 - The full shared gate was started on the implementation commit in
   [GitHub Actions](https://github.com/lgsMangolt/vectorcraft/actions/runs/41873063928).
-  Its result must be checked there; starting a run does not establish that it passed.
+  Formatting and Clippy passed; the run stopped at the Linux/macOS file-association
+  assertions because CDR was not declared unassociated. The local desktop follow-up
+  explicitly leaves CDR associated with its existing editor while retaining Open/Place
+  support. The full gate has not been rerun for that follow-up.
+- `cargo build --locked -p vectorcraft`: passed on Windows x64 with the local
+  development profile described in [windows-cdr-fork.md](windows-cdr-fork.md).
+  The installed executable has the Windows GUI subsystem and embedded resources.
+- The native File > Open dialog displayed the authorized local CDR under its default
+  readable-files filter and included a separate CorelDRAW filter. Selecting the CDR
+  opened it in the desktop window, keeping its 148 x 210 mm page and source bytes.
+  The actual window was captured and visually checked; it did not rely on a CLI preview.
+- The two existing packaging assertions and the CDR engine regression passed against
+  the exact libraries used by that desktop build. A Cargo test build started a second
+  dependency graph and was stopped for disk space; the focused regressions were run
+  with `rustc --test` instead. This is not a pass of the full application/workspace suite.
 
 Passing an import of a bitmap-only drawing does not establish fidelity for editable text,
 gradients, clip containers, spot inks or complex effects. The installed official desktop
 app is separate from this checkout; an experimental CLI/MCP build is a different program.
+
+The CDR adapter registers TraceDraw's text engine before generating SVG. Without that
+registration, the upstream exporter substitutes filled rectangles for text. The focused
+CDR tests include a synthetic text regression, and an authorized local CDR was compared
+visually against the original preview on Windows. Other font and layout differences remain
+possible; this does not establish fidelity for all CDR files.
+
+The selective Brazilian software-law reference consultation for the local text-import change
+could not retrieve its source. Verification of the applicable official source remains pending;
+no legal-compliance conclusion is made from this unavailable reference.

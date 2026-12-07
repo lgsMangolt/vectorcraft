@@ -552,10 +552,13 @@ pub const OPEN_EXTS: &[&str] = &[
 /// Extensions in [`OPEN_EXTS`] the packaging declares no type for: Photoshop documents belong to
 /// raster editors, so Finder and file managers don't offer a vector app for them, and there is no
 /// `.epsf`, `.ps`, Targa, PCX, Pixar or JPEG 2000 type, nor one for the `.pns`, `.dib` and `.rle` names of
-/// PNG and BMP files (File › Open and Place still read them all). On Linux the desktop entry's EPS
+/// PNG and BMP files (File › Open and Place still read them all). This experimental fork also
+/// leaves CDR associated with its existing editor; File › Open and Place still offer CDR.
+/// On Linux the desktop entry's EPS
 /// type (shared-mime-info's) also covers `.epsf`, so file managers offer VectorCraft for it.
-pub const UNASSOCIATED_EXTS: &[&str] =
-    &["psd", "pdd", "psb", "epsf", "ps", "pns", "dib", "rle", "tga", "vda", "icb", "vst", "pcx", "pxr", "jpf", "jpx", "jp2", "j2k", "j2c", "jpc"];
+pub const UNASSOCIATED_EXTS: &[&str] = &[
+    "cdr", "psd", "pdd", "psb", "epsf", "ps", "pns", "dib", "rle", "tga", "vda", "icb", "vst", "pcx", "pxr", "jpf", "jpx", "jp2", "j2k", "j2c", "jpc",
+];
 
 /// The extension that picks each writable format when exporting (the format's first; PNG-8 shares
 /// `.png` with PNG, so `.png` comes once), in [`FORMATS`] order.

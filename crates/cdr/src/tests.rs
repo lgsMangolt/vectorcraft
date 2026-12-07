@@ -43,6 +43,35 @@ fn imports_riff_and_both_zip_generations_as_editable_paths() {
 }
 
 #[test]
+fn text_is_imported_as_glyph_outlines_not_a_solid_box() {
+    let mut doc = sample(1);
+    doc.pages[0].layers[0].shapes.clear();
+    let mut shape = Shape::new(
+        doc.ids_mut().shape(),
+        ShapeKind::Text {
+            spans: vec![tracedraw_core::TextSpan::new("MARCIO PNEUS", "Arial", 24.0)],
+            origin: tracedraw_core::Point::new(15.0, 40.0),
+            frame: None,
+            align: Default::default(),
+            para: Default::default(),
+            on_path: None,
+        },
+    );
+    shape.fill = Fill::Solid(Color::rgb8(0, 0, 0));
+    shape.stroke = None;
+    doc.pages[0].layers[0].shapes.push(shape);
+    let bytes = tracedraw_cdr::write::document_to_cdr_version(&doc, 23);
+    let imported = import(&bytes, "Text.cdr").unwrap();
+    let mut anchors = 0;
+    imported.document.walk(|node| {
+        if let vectorcraft_doc::NodeKind::Path { path, .. } = &node.kind {
+            anchors += path.anchor_count();
+        }
+    });
+    assert!(anchors > 20, "glyph outlines need more than a placeholder rectangle, got {anchors} anchors");
+}
+
+#[test]
 fn every_page_keeps_its_size_and_separate_artboard() {
     let bytes = tracedraw_cdr::write::document_to_cdr_version(&sample(2), 23);
     let imported = import(&bytes, "Two pages.cdr").unwrap();
