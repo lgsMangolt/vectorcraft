@@ -290,6 +290,42 @@ fn docx_opens_as_a_letter_document_of_area_type() {
 }
 
 #[test]
+fn a_long_docx_opens_on_as_many_pages_as_its_text_needs_threaded() {
+    // 200 paragraphs of 11 pt text: more than one Letter page holds.
+    let para = r#"<w:p><w:r><w:t>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</w:t></w:r></w:p>"#;
+    let body = format!("{}<w:p><w:r><w:t>The end.</w:t></w:r></w:p>", para.repeat(200));
+    let mut s = Session::new();
+    let r = s.execute("document.open", &json!({"name": "long.docx", "dataBase64": vectorcraft_format::base64_encode(&docx(&body, STYLES))})).unwrap();
+    assert_eq!(r["format"].as_str(), Some("docx"));
+    assert_eq!(r["warnings"].as_array().map(Vec::len), Some(0), "{r}");
+    let st = s.doc().unwrap();
+    let boards: Vec<Rect> = st.doc.artboards.iter().map(|a| a.rect).collect();
+    assert!(boards.len() >= 2, "several pages: {boards:?}");
+    assert!(close(boards[1], Rect::new(648.0, 0.0, 1260.0, 792.0)), "the next page to the right, 36 pt apart: {:?}", boards[1]);
+    let texts = opened_text(&s);
+    assert_eq!(texts.len(), boards.len(), "one frame per page");
+    let threads = &st.doc.text_threads;
+    assert_eq!(threads.len(), 1, "the frames are one thread");
+    assert_eq!(threads[0].len(), boards.len());
+    // Every frame holds text, each on its own page, and the whole story is there once.
+    for ((text, frame, _), board) in texts.iter().zip(&boards) {
+        assert!(!text.trim().is_empty(), "an empty page");
+        assert!(board.contains(frame.center()), "{frame:?} on {board:?}");
+    }
+    let all: String = texts.iter().map(|(t, ..)| t.as_str()).collect::<Vec<_>>().join("");
+    assert_eq!(all.matches("Lorem ipsum").count(), 200);
+    assert!(all.trim_end().ends_with("The end."), "nothing left overset");
+    let last = st.doc.node(*threads[0].last().unwrap()).unwrap();
+    let NodeKind::Text(t) = &last.kind else { panic!("not type") };
+    assert!(!vectorcraft_text::layout(vectorcraft_text::FontDb::global(), t).overflow, "the last page holds the rest");
+
+    // A short one keeps one page and no thread.
+    s.execute("document.open", &json!({"name": "short.docx", "dataBase64": vectorcraft_format::base64_encode(&docx(para, STYLES))})).unwrap();
+    let st = s.doc().unwrap();
+    assert_eq!((st.doc.artboards.len(), st.doc.text_threads.len()), (1, 0));
+}
+
+#[test]
 fn docx_places_as_area_type_with_its_styles_and_formatting() {
     let body = concat!(
         r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t xml:space="preserve">Report </w:t></w:r>"#,

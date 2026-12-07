@@ -423,24 +423,87 @@ pub(crate) fn is_word_document(name: &str, bytes: &[u8]) -> bool {
     docx::is_docx(name, bytes)
 }
 
-/// File › Open of a Word document (`.docx`): a new Letter document whose artboard holds the
-/// document's text as one frame of area type, the artboard less a 36 pt margin, with the
-/// formatting File › Place gives it ([`docx`]). Text that doesn't fit stays in the frame as
-/// overset text. `title` names the frame.
-pub(crate) fn word_document(title: &str, bytes: &[u8], cmd: &str) -> Result<Document> {
+/// The most Letter pages File › Open makes for one Word document; text past them stays overset in
+/// the last page's frame, with a warning.
+pub(crate) const MAX_WORD_PAGES: usize = 500;
+/// Pages a row of a Word document opened with File › Open, and the gap between them (pt).
+const WORD_PAGES_PER_ROW: usize = 10;
+const WORD_PAGE_GAP: f64 = 36.0;
+
+/// File › Open of a Word document (`.docx`): a new document of Letter artboards, as many as its
+/// text needs (at most [`MAX_WORD_PAGES`], ten to a row), each holding one frame of area type, the
+/// artboard less a 36 pt margin. The frames are threaded, so the text flows from one page into the
+/// next with the formatting File › Place gives it ([`docx`]), and reflows when it is edited.
+/// `title` names the frames → (document, warnings).
+pub(crate) fn word_document(title: &str, bytes: &[u8], cmd: &str) -> Result<(Document, Vec<String>)> {
     let story = docx::import(bytes, cmd)?;
     if story.plain_text().trim().is_empty() {
         return Err(bad(cmd, format!("`{title}` has no text to open")));
     }
     // TEXT_FRAME is a Letter page less 1 in margins.
     let mut d = Document::new(TEXT_FRAME.width() + 144.0, TEXT_FRAME.height() + 144.0);
-    let frame = text_frame(d.artboards.first().map(|a| a.rect));
+    let Some(first_board) = d.artboards.first().cloned() else { return Err(bad(cmd, "the new document has no artboard")) };
+    let page = first_board.rect;
+    let frame = text_frame(Some(page));
+    let text = text::area_text(story, frame, &d.setup);
+    let (pages, overset) = word_pages(&text);
+    let mut warnings = vec![];
+    if overset {
+        warnings.push(format!("the text needs more than {MAX_WORD_PAGES} pages: what doesn't fit stays overset in the last page's frame"));
+    }
     let layer = d.layers.first().map(|l| l.id);
-    let node = Node::new(d.alloc_id(), NodeKind::Text(Box::new(text::area_text(story, frame, &d.setup))));
-    let mut node = transformed(node, Affine::translate(Point::new(frame.x0, frame.y0) - Point::ORIGIN));
-    node.name = Some(title.to_string());
-    d.insert(layer, 0, node)?;
-    Ok(d)
+    let mut empty = text.clone();
+    empty.runs =
+        vec![vectorcraft_doc::TextRun { text: String::new(), style: text.runs.first().map(|r| r.style.clone()).unwrap_or_default(), inline: None }];
+    let mut ids = Vec::with_capacity(pages);
+    let mut story = Some(text);
+    for i in 0..pages {
+        let (col, row) = ((i % WORD_PAGES_PER_ROW) as f64, (i / WORD_PAGES_PER_ROW) as f64);
+        let offset = vectorcraft_geom::Vec2::new(col * (page.width() + WORD_PAGE_GAP), row * (page.height() + WORD_PAGE_GAP));
+        if i > 0 {
+            let mut board = first_board.clone();
+            board.id = d.artboards.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1);
+            board.name = format!("Artboard {}", i + 1);
+            board.rect = page + offset;
+            d.artboards.push(board);
+        }
+        // The whole story goes in the first frame; threading flows it on (Document load reflows).
+        let t = story.take().unwrap_or_else(|| empty.clone());
+        let node = Node::new(d.alloc_id(), NodeKind::Text(Box::new(t)));
+        let at = Point::new(frame.x0, frame.y0) + offset;
+        let mut node = transformed(node, Affine::translate(at - Point::ORIGIN));
+        node.name = Some(if i == 0 { title.to_string() } else { format!("{title} ({})", i + 1) });
+        ids.push(d.insert(layer, usize::MAX, node)?);
+    }
+    if ids.len() >= 2 {
+        d.text_threads.push(ids);
+    }
+    Ok((d, warnings))
+}
+
+/// How many frames like `text`'s, threaded, its story needs (1 to [`MAX_WORD_PAGES`]), and whether
+/// some of it still doesn't fit in that many. Measured page by page as a thread distributes it.
+fn word_pages(text: &vectorcraft_doc::TextObject) -> (usize, bool) {
+    let db = vectorcraft_text::FontDb::global();
+    let mut frame = text.clone();
+    frame.runs = vec![];
+    let frames = [&frame, &frame];
+    let mut runs = text.runs.clone();
+    let mut paras = vectorcraft_text::thread::story_paras(&[text], &[false]);
+    let (mut continues, mut list_count) = (false, 0);
+    for pages in 1..=MAX_WORD_PAGES {
+        let slices = vectorcraft_text::thread::distribute_continuing(db, &frames, &runs, &paras, continues, list_count);
+        let (Some(head), Some(rest)) = (slices.first(), slices.get(1)) else { return (pages, false) };
+        if rest.runs.iter().all(|r| r.text.is_empty()) {
+            return (pages, false);
+        }
+        // Nothing fits on a page (a line taller than the frame): more pages wouldn't help.
+        if head.runs.iter().all(|r| r.text.is_empty()) {
+            return (pages, true);
+        }
+        (runs, paras, continues, list_count) = (rest.runs.clone(), rest.paras.clone(), rest.continues, rest.list_count);
+    }
+    (MAX_WORD_PAGES, true)
 }
 
 /// `node` moved and scaled by `m` as a whole: strokes, effects and pattern tiles go along.

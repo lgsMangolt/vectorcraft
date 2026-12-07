@@ -51,13 +51,15 @@ outside the repository.
 ## Word documents in File > Open (2026-12-07)
 
 **File > Open** also reads Word documents (`*.docx`), listed in **All readable files**
-and under their own **Word** filter. One opens as a new untitled Letter document
-(612 × 792 pt) whose artboard holds the text as one frame of area type, the artboard
-less a 36 pt margin, with the formatting **File > Place** already gave Word text:
-fonts, sizes, bold, italic, underline, colours, alignment, indents and spacing from
-the document's styles and direct formatting. Pictures, headers, footers, notes and
-list numbers are left out, as for Place. Text longer than one page stays in the frame
-as overset text. Save asks for a name, because writing Word documents is not
+and under their own **Word** filter. One opens as a new untitled document of Letter
+artboards (612 × 792 pt), as many as the text needs (up to 500, ten to a row, 36 pt
+apart). Each artboard holds one frame of area type, the artboard less a 36 pt margin,
+and the frames are threaded: the text flows from page to page and reflows when it is
+edited. It keeps the formatting **File > Place** already gave Word text: fonts, sizes,
+bold, italic, underline, colours, alignment, indents and spacing from the document's
+styles and direct formatting. Pictures, headers, footers, notes, list numbers and
+Word's own page breaks are left out, as for Place, so pages break where the frames
+fill rather than where Word broke them. Save asks for a name, because writing Word documents is not
 implemented. Like CDR, `.docx` is kept out of OS file associations, so Word remains
 the default handler.
 

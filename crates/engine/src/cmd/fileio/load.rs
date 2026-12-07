@@ -466,7 +466,10 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
             let imported = vectorcraft_cdr::import(bytes, &title).map_err(err)?;
             (imported.document, imported.warnings, false)
         }
-        "docx" => (crate::cmd::place::word_document(&title, bytes, "document.open")?, vec![], false),
+        "docx" => {
+            let (d, warnings) = crate::cmd::place::word_document(&title, bytes, "document.open")?;
+            (d, warnings, false)
+        }
         _ if format.raster => (raster_doc(&title, bytes)?, vec![], false),
         _ => return Err(err(format!("{} files can't be opened yet", format.label))),
     };
