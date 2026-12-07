@@ -109,6 +109,10 @@ pub fn detect(name: &str, bytes: &[u8]) -> Option<&'static Format> {
     if let Some(f) = image::guess_format(bytes).ok().and_then(image_format) {
         return Some(f);
     }
+    // A Word document by its name, or by its package's `word/document.xml`.
+    if crate::cmd::place::is_word_document(name, bytes) {
+        return format("docx");
+    }
     if clipboard::looks_like_svg(&String::from_utf8_lossy(&bytes[..bytes.len().min(4096)])) {
         return format("svg");
     }
@@ -462,6 +466,7 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
             let imported = vectorcraft_cdr::import(bytes, &title).map_err(err)?;
             (imported.document, imported.warnings, false)
         }
+        "docx" => (crate::cmd::place::word_document(&title, bytes, "document.open")?, vec![], false),
         _ if format.raster => (raster_doc(&title, bytes)?, vec![], false),
         _ => return Err(err(format!("{} files can't be opened yet", format.label))),
     };

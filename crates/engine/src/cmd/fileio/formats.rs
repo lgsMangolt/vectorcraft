@@ -499,11 +499,15 @@ pub const FORMATS: &[Format] = &[
     // JP2 and raw codestreams are decoded to PNG; JPX composition is not supported.
     reader("jpeg2000", "JPEG 2000", &["jpf", "jpx", "jp2", "j2k", "j2c", "jpc"], "image/jp2", true),
     reader("cdr", "CorelDRAW", &["cdr"], "application/vnd.corel-draw", false),
+    // Word documents open as a new Letter document holding their text as area type, read as
+    // File › Place reads them (`place::word_document`); exports don't write them.
+    reader("docx", "Word", DOCX_EXTS, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", false),
 ];
 
 /// Every extension `document.open` reads (the "All readable files" filter of open dialogs).
 pub const OPEN_EXTS: &[&str] = &[
     "cdr",
+    "docx",
     "vectorcraft",
     "drawcraft",
     "svg",
@@ -553,11 +557,13 @@ pub const OPEN_EXTS: &[&str] = &[
 /// raster editors, so Finder and file managers don't offer a vector app for them, and there is no
 /// `.epsf`, `.ps`, Targa, PCX, Pixar or JPEG 2000 type, nor one for the `.pns`, `.dib` and `.rle` names of
 /// PNG and BMP files (File › Open and Place still read them all). This experimental fork also
-/// leaves CDR associated with its existing editor; File › Open and Place still offer CDR.
+/// leaves CDR associated with its existing editor, and Word documents with their word processor;
+/// File › Open and Place still offer both.
 /// On Linux the desktop entry's EPS
 /// type (shared-mime-info's) also covers `.epsf`, so file managers offer VectorCraft for it.
 pub const UNASSOCIATED_EXTS: &[&str] = &[
-    "cdr", "psd", "pdd", "psb", "epsf", "ps", "pns", "dib", "rle", "tga", "vda", "icb", "vst", "pcx", "pxr", "jpf", "jpx", "jp2", "j2k", "j2c", "jpc",
+    "cdr", "docx", "psd", "pdd", "psb", "epsf", "ps", "pns", "dib", "rle", "tga", "vda", "icb", "vst", "pcx", "pxr", "jpf", "jpx", "jp2", "j2k",
+    "j2c", "jpc",
 ];
 
 /// The extension that picks each writable format when exporting (the format's first; PNG-8 shares
@@ -700,7 +706,8 @@ pub fn library_open_filters(
 /// RTF and Word (`.docx` and `.doc`).
 pub fn place_filters() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
     std::iter::once(("All placeable files", PLACE_EXTS))
-        .chain(format_filters().filter(|(_, exts)| exts.iter().all(|ext| PLACE_EXTS.contains(ext))))
+        // Word documents get the Word filter below, with `.doc`.
+        .chain(format_filters().filter(|(_, exts)| *exts != DOCX_EXTS && exts.iter().all(|ext| PLACE_EXTS.contains(ext))))
         .chain(std::iter::once(("Text", TEXT_EXTS)))
         .chain(std::iter::once(("RTF", RTF_EXTS)))
         .chain(std::iter::once(("Word", WORD_EXTS)))

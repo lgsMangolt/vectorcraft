@@ -418,6 +418,31 @@ fn build(d: &mut Document, l: Loaded, link: Option<LinkInfo>) -> Node {
     node
 }
 
+/// Is the file `name` with `bytes` a Word document (`.docx`)? See [`docx::is_docx`].
+pub(crate) fn is_word_document(name: &str, bytes: &[u8]) -> bool {
+    docx::is_docx(name, bytes)
+}
+
+/// File › Open of a Word document (`.docx`): a new Letter document whose artboard holds the
+/// document's text as one frame of area type, the artboard less a 36 pt margin, with the
+/// formatting File › Place gives it ([`docx`]). Text that doesn't fit stays in the frame as
+/// overset text. `title` names the frame.
+pub(crate) fn word_document(title: &str, bytes: &[u8], cmd: &str) -> Result<Document> {
+    let story = docx::import(bytes, cmd)?;
+    if story.plain_text().trim().is_empty() {
+        return Err(bad(cmd, format!("`{title}` has no text to open")));
+    }
+    // TEXT_FRAME is a Letter page less 1 in margins.
+    let mut d = Document::new(TEXT_FRAME.width() + 144.0, TEXT_FRAME.height() + 144.0);
+    let frame = text_frame(d.artboards.first().map(|a| a.rect));
+    let layer = d.layers.first().map(|l| l.id);
+    let node = Node::new(d.alloc_id(), NodeKind::Text(Box::new(text::area_text(story, frame, &d.setup))));
+    let mut node = transformed(node, Affine::translate(Point::new(frame.x0, frame.y0) - Point::ORIGIN));
+    node.name = Some(title.to_string());
+    d.insert(layer, 0, node)?;
+    Ok(d)
+}
+
 /// `node` moved and scaled by `m` as a whole: strokes, effects and pattern tiles go along.
 pub(crate) fn transformed(mut node: Node, m: Affine) -> Node {
     node.transform(m, Scaling { strokes: true, effects: Some(vectorcraft_render::effects::scale_effect), ..Default::default() });

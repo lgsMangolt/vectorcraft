@@ -247,6 +247,48 @@ pub(super) const STYLES: &str = concat!(
     r#"<w:style w:type="character" w:default="1" w:styleId="Plain"><w:rPr><w:caps/></w:rPr></w:style>"#,
 );
 
+/// The area type of the active document → (its text, its bounds, its name).
+fn opened_text(s: &Session) -> Vec<(String, Rect, Option<String>)> {
+    let mut found = vec![];
+    s.doc().unwrap().doc.walk(|n| {
+        if let NodeKind::Text(t) = &n.kind {
+            assert!(matches!(t.kind, TextKind::Area { .. }), "area type");
+            found.push((t.plain_text(), n.geometric_bounds().unwrap(), n.name.clone()));
+        }
+    });
+    found
+}
+
+#[test]
+fn docx_opens_as_a_letter_document_of_area_type() {
+    let body = concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Report</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>First paragraph.</w:t></w:r></w:p>"#,
+    );
+    let bytes = docx(body, STYLES);
+    let mut s = Session::new();
+    let r = s.execute("document.open", &json!({"name": "report.docx", "dataBase64": vectorcraft_format::base64_encode(&bytes)})).unwrap();
+    assert_eq!(r["format"].as_str(), Some("docx"));
+    let st = s.doc().unwrap();
+    assert_eq!(st.doc.title, "report.docx");
+    assert_eq!(st.path, None, "Save asks where: VectorCraft doesn't write Word documents");
+    let board = st.doc.artboards.first().unwrap().rect;
+    assert!(close(board, Rect::new(0.0, 0.0, 612.0, 792.0)), "a Letter artboard: {board:?}");
+    let texts = opened_text(&s);
+    assert_eq!(texts.len(), 1);
+    let (text, frame, name) = &texts[0];
+    assert_eq!(text, "Report\nFirst paragraph.");
+    assert!(close(*frame, Rect::new(36.0, 36.0, 576.0, 756.0)), "the artboard less a 36 pt margin: {frame:?}");
+    assert_eq!(name.as_deref(), Some("report.docx"));
+
+    // Recognized by its package without the name, and refused cleanly when broken or empty.
+    let r = s.execute("document.open", &json!({"name": "renamed.bin", "dataBase64": vectorcraft_format::base64_encode(&bytes)})).unwrap();
+    assert_eq!(r["format"].as_str(), Some("docx"));
+    let empty = docx("<w:p/>", STYLES);
+    assert!(s.execute("document.open", &json!({"name": "empty.docx", "dataBase64": vectorcraft_format::base64_encode(&empty)})).is_err());
+    assert!(s.execute("document.open", &json!({"name": "bad.docx", "dataBase64": vectorcraft_format::base64_encode(b"not a zip")})).is_err());
+}
+
 #[test]
 fn docx_places_as_area_type_with_its_styles_and_formatting() {
     let body = concat!(
@@ -980,13 +1022,18 @@ fn doc_property_runs_paragraphs_and_properties_read_are_limited() {
 #[test]
 fn place_reads_what_open_reads_and_text_files() {
     use cmd::fileio::{DOC_EXTS, DOCX_EXTS, OPEN_EXTS, PLACE_EXTS, RTF_EXTS, TEXT_EXTS};
-    assert_eq!(PLACE_EXTS, [OPEN_EXTS, TEXT_EXTS, RTF_EXTS, DOCX_EXTS, DOC_EXTS].concat());
+    // Open reads Word documents too, and this fork's CDR isn't in the Place list (yet): PLACE_EXTS
+    // is the rest of OPEN_EXTS, then text, RTF and Word.
+    let open: Vec<&str> = OPEN_EXTS.iter().copied().filter(|e| !matches!(*e, "cdr" | "docx")).collect();
+    assert_eq!(PLACE_EXTS, [&open[..], TEXT_EXTS, RTF_EXTS, DOCX_EXTS, DOC_EXTS].concat());
     let filters: Vec<_> = cmd::fileio::place_filters().collect();
     let word: (&str, &[&str]) = ("Word", &["docx", "doc"]);
     assert_eq!((filters.first(), filters.last()), (Some(&("All placeable files", PLACE_EXTS)), Some(&word)));
     assert_eq!(filters.get(filters.len() - 3..), Some(&[("Text", TEXT_EXTS), ("RTF", RTF_EXTS), word][..]));
     assert!(
-        !cmd::fileio::open_filters().any(|(_, exts)| ["txt", "rtf", "docx", "doc"].iter().any(|e| exts.contains(e))),
-        "Open doesn't read text, RTF or Word files"
+        !cmd::fileio::open_filters().any(|(_, exts)| ["txt", "rtf", "doc"].iter().any(|e| exts.contains(e))),
+        "Open doesn't read text, RTF or Word 97-2003 files"
     );
+    assert!(cmd::fileio::open_filters().any(|f| f == ("Word", DOCX_EXTS)), "Open reads Word documents");
+    assert_eq!(filters.iter().filter(|(label, _)| *label == "Word").count(), 1, "one Word filter in Place");
 }

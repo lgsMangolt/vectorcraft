@@ -48,6 +48,19 @@ The local installation receipt records the executable SHA-256 and source revisio
 User drawings, rendered previews, installation paths and local receipts stay
 outside the repository.
 
+## Word documents in File > Open (2026-12-07)
+
+**File > Open** also reads Word documents (`*.docx`), listed in **All readable files**
+and under their own **Word** filter. One opens as a new untitled Letter document
+(612 × 792 pt) whose artboard holds the text as one frame of area type, the artboard
+less a 36 pt margin, with the formatting **File > Place** already gave Word text:
+fonts, sizes, bold, italic, underline, colours, alignment, indents and spacing from
+the document's styles and direct formatting. Pictures, headers, footers, notes and
+list numbers are left out, as for Place. Text longer than one page stays in the frame
+as overset text. Save asks for a name, because writing Word documents is not
+implemented. Like CDR, `.docx` is kept out of OS file associations, so Word remains
+the default handler.
+
 ## Fork identity and native control (local setup, 2026-11-05)
 
 The desktop and Start menu shortcut named **Fork** uses a separate original generated
