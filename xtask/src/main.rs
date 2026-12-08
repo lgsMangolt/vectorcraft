@@ -7,6 +7,7 @@ mod affinity_corpus;
 mod assets;
 mod brands;
 mod bundle;
+mod clean_cache;
 mod cursors;
 mod ico;
 mod layers;
@@ -25,6 +26,9 @@ usage: cargo xtask <command>
 
 commands:
   assets          check that every icon/image/font/asset is attributed in ASSETS.md
+  clean-cache [--dry-run]
+                  remove the old incremental and build-script folders cargo never deletes (keeps the 2
+                  newest per crate and anything written in the last 2 hours); ci runs it first
   brands          check that user-visible text (labels, params docs, MCP, docs, packaging) names no other vendor's products
   cursors         warn about Cursor values with no entry in crates/tools/src/cursors.toml (never fails)
   i18n-report     list the strings each language's catalog lacks, shown in English (fails only on a
@@ -51,6 +55,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("assets") => assets::run(&root()),
         Some("brands") => brands::run(&root()),
+        Some("clean-cache") => clean_cache::run(&root(), &rest),
         Some("cursors") => cursors::run(&root()),
         Some("i18n-report") => cmd_i18n_report(),
         Some("layers") => cmd_layers(),
@@ -252,6 +257,7 @@ fn cmd_doctests() -> Result<(), String> {
 fn cmd_ci() -> Result<(), String> {
     type Step = (&'static str, Box<dyn Fn() -> Result<(), String>>);
     let steps: Vec<Step> = vec![
+        ("clean-cache", Box::new(|| clean_cache::run(&root(), &[]))),
         (
             "fmt",
             Box::new(|| {
