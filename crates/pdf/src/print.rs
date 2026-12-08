@@ -24,6 +24,7 @@
 //! writers (PostScript), which can write screens and flatness themselves; [`tiling`] turns the
 //! layout into the pages in document space (View → Show Print Tiling).
 
+mod impose;
 mod layout;
 mod plates;
 mod settings;
@@ -40,6 +41,7 @@ use vectorcraft_doc::marks::PrinterMarks;
 use vectorcraft_doc::overprint::{clear_overprints, darken_overprints};
 use vectorcraft_doc::{ColorMode, Document, Node, NodeKind};
 
+pub use impose::most_that_fits;
 pub use layout::{MAX_TILES, TileGrid};
 pub use plates::print_inks;
 pub use settings::*;
@@ -106,8 +108,46 @@ pub struct PageSummary {
     /// The part of the document this page prints (`[x0, y0, x1, y1]`, document space): the
     /// artboard with its bleed, or what of it a tile shows.
     pub area: [f64; 4],
-    /// The artboard (trim box) on the page, `[x0, y0, x1, y1]`.
+    /// The artboard (trim box) on the page, `[x0, y0, x1, y1]`: with imposition, the whole grid.
     pub trim: [f64; 4],
+    /// With imposition, the grid's slots across then down.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<CellSummary>,
+}
+
+/// One slot of an imposed sheet, as [`preview`] lists it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellSummary {
+    /// 1-based slot, across then down.
+    pub slot: usize,
+    /// The 1-based page (artboard) it prints (`None`: left empty).
+    pub page: Option<usize>,
+    /// It asks for a page that doesn't print ([`ImpositionFill::Custom`]).
+    pub missing: bool,
+    /// Document space → the page (pt, y down from its top-left corner).
+    pub transform: [f64; 6],
+    /// The part of the document it prints (`[x0, y0, x1, y1]`, document space): the artboard with
+    /// the bleed its edges allow.
+    pub area: [f64; 4],
+    /// The slot on the page, `[x0, y0, x1, y1]`.
+    pub trim: [f64; 4],
+}
+
+/// The imposition of a job, as [`preview`] sums it up.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImpositionSummary {
+    pub columns: u32,
+    pub rows: u32,
+    /// The most columns and rows that fit the paper ([`most_that_fits`]).
+    pub most: [u32; 2],
+    /// Sheets of one copy (before inks).
+    pub sheets: usize,
+    /// The slots left empty on the last sheet ([`ImpositionFill::Sequence`]).
+    pub empty_slots: usize,
+    /// The 1-based slots that ask for a page that doesn't print ([`ImpositionFill::Custom`]).
+    pub missing: Vec<usize>,
 }
 
 /// What a job prints, without printing it.
@@ -123,6 +163,9 @@ pub struct PrintPreview {
     /// The inks of a separation (empty for composite output).
     pub inks: Vec<PrintInk>,
     pub warnings: Vec<String>,
+    /// The imposition, when it is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imposition: Option<ImpositionSummary>,
 }
 
 /// A laid-out job.
@@ -276,6 +319,7 @@ impl<'a> Job<'a> {
 /// What printing `doc` with `set` makes: pages, tiles, inks and warnings.
 pub fn preview(doc: &Document, set: &PrintSettings) -> Result<PrintPreview, PdfError> {
     let job = Job::new(doc, set, false)?;
+    let custom = set.imposed().is_some_and(|i| i.fill == ImpositionFill::Custom);
     let sheets = job
         .sheets
         .iter()
@@ -292,10 +336,41 @@ pub fn preview(doc: &Document, set: &PrintSettings) -> Result<PrintPreview, PdfE
                 transform: (l.view * l.place).as_coeffs(),
                 area: [l.area.x0, l.area.y0, l.area.x1, l.area.y1],
                 trim: [l.page_trim.x0, l.page_trim.y0, l.page_trim.x1, l.page_trim.y1],
+                cells: l
+                    .cells
+                    .iter()
+                    .map(|c| {
+                        let t = l.view.transform_rect_bbox(c.trim);
+                        CellSummary {
+                            slot: c.slot + 1,
+                            page: c.artboard.map(|a| a + 1),
+                            missing: custom && c.artboard.is_none(),
+                            transform: (l.view * c.place).as_coeffs(),
+                            area: [c.area.x0, c.area.y0, c.area.x1, c.area.y1],
+                            trim: [t.x0, t.y0, t.x1, t.y1],
+                        }
+                    })
+                    .collect(),
             })
         })
         .collect();
-    Ok(PrintPreview { pages: job.sheets.len() * set.copies.max(1) as usize, sheets, tiles: job.tiles, inks: job.inks, warnings: job.warnings })
+    let imposition = match set.imposed() {
+        Some(imp) => {
+            let (mc, mr, _) = impose::most(&job.doc, set)?;
+            let empty = |l: Option<&Layout>| l.map_or(vec![], |l| l.cells.iter().filter(|c| c.artboard.is_none()).map(|c| c.slot + 1).collect());
+            Some(ImpositionSummary {
+                columns: imp.columns,
+                rows: imp.rows,
+                most: [mc, mr],
+                sheets: job.layouts.len(),
+                empty_slots: if imp.fill == ImpositionFill::Sequence { empty(job.layouts.last()).len() } else { 0 },
+                missing: if custom { empty(job.layouts.first()) } else { vec![] },
+            })
+        }
+        None => None,
+    };
+    let pages = job.sheets.len() * set.copies.max(1) as usize;
+    Ok(PrintPreview { pages, sheets, tiles: job.tiles, inks: job.inks, warnings: job.warnings, imposition })
 }
 
 /// One sheet of a laid-out job, ready for a writer (PDF here, PostScript in the EPS writer).

@@ -46,6 +46,27 @@ pub(crate) struct Layout {
     /// The TrimBox and BleedBox in page space.
     pub page_trim: Rect,
     pub page_bleed: Rect,
+    /// With imposition, the grid's slots across then down (empty without imposition).
+    pub cells: Vec<LayoutCell>,
+    /// With imposition, the sheet (0-based) of how many.
+    #[expect(dead_code, reason = "the page information of imposed sheets will say which sheet it is")]
+    pub sheet: Option<(usize, usize)>,
+}
+
+/// One slot of an imposition grid on a sheet.
+#[derive(Clone, Debug)]
+pub(crate) struct LayoutCell {
+    /// The slot, 0-based across then down.
+    pub slot: usize,
+    /// The artboard it prints (`None`: the slot is left empty).
+    pub artboard: Option<usize>,
+    /// Document space → drawing space.
+    pub place: Affine,
+    /// The art that prints in it, in document space: the artboard with the bleed its edges allow,
+    /// cut to the slot (empty for an empty slot).
+    pub area: Rect,
+    /// The slot, in drawing space.
+    pub trim: Rect,
 }
 
 /// The tiles of one artboard (`print.preview`).
@@ -150,7 +171,7 @@ fn span(start: Option<f64>, extent: f64, tile: f64, step: f64, overlap: f64) -> 
 
 /// The page turns of a `w` × `h` paper (flipped, emulsion down, transverse) as one transform from
 /// the paper onto the page, and the page's size.
-fn turns(set: &PrintSettings, (w, h): (f64, f64), flipped: bool) -> (Affine, (f64, f64)) {
+pub(super) fn turns(set: &PrintSettings, (w, h): (f64, f64), flipped: bool) -> (Affine, (f64, f64)) {
     let mut v = Affine::IDENTITY;
     if flipped {
         v = Affine::new([-1.0, 0.0, 0.0, -1.0, w, h]) * v;
@@ -165,13 +186,16 @@ fn turns(set: &PrintSettings, (w, h): (f64, f64), flipped: bool) -> (Affine, (f6
     (v, (w, h))
 }
 
-fn too_many_pages() -> PdfError {
+pub(super) fn too_many_pages() -> PdfError {
     PdfError::BadSetting(format!("the job would print more than {} pages", super::MAX_PAGES))
 }
 
 /// The pages of `doc` (whose layers are those that print) as `set` lays them out, the tiles of
 /// each artboard when tiling, and warnings (art that doesn't fit the imageable area).
 pub(crate) fn layout(doc: &Document, set: &PrintSettings, warnings: &mut Vec<String>) -> Result<(Vec<Layout>, Vec<TileGrid>), PdfError> {
+    if let Some(imp) = set.imposed() {
+        return super::impose::layout(doc, set, imp, warnings).map(|l| (l, vec![]));
+    }
     let marks = set.marks.printer_marks();
     let bleed = set.bleed.of(doc);
     let (pw, ph) = set.paper();
@@ -252,6 +276,8 @@ pub(crate) fn layout(doc: &Document, set: &PrintSettings, warnings: &mut Vec<Str
             bleed: bleed_s,
             page_trim,
             page_bleed,
+            cells: vec![],
+            sheet: None,
         };
         if !set.scaling.tiles() {
             // The printed area's top-left corner: where the tile origin puts it, else the placement.

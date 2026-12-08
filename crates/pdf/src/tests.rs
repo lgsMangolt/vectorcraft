@@ -26,6 +26,7 @@ mod import_layers;
 mod import_lines;
 mod import_options;
 mod import_overprint;
+mod impose;
 mod layers;
 pub(super) mod live_text;
 mod marks;

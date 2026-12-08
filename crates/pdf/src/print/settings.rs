@@ -361,6 +361,9 @@ pub struct PrintSettings {
     pub tile_origin: TileOrigin,
     // Advanced.
     pub advanced: PrintAdvanced,
+    /// A grid of slots on each sheet; `None` (or 1 × 1): one artboard per sheet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imposition: Option<Imposition>,
 }
 
 impl Default for PrintSettings {
@@ -393,6 +396,7 @@ impl Default for PrintSettings {
             color: PrintColor::default(),
             tile_origin: TileOrigin::default(),
             advanced: PrintAdvanced::default(),
+            imposition: None,
         }
     }
 }
@@ -559,6 +563,83 @@ pub struct TileOrigin {
     pub y: f64,
 }
 
+choice! {
+    /// Which page each slot of an imposition grid takes.
+    ImpositionFill {
+        /// One sheet per page that prints, every slot with that page.
+        PerPage = "perPage", "One sheet per page";
+        /// One sheet, each slot with its page from [`Imposition::pages`].
+        Custom = "custom", "Choose per slot";
+        /// The pages in order across the slots and on to more sheets; the last sheet's leftover
+        /// slots stay empty.
+        Sequence = "sequence", "In sequence";
+    } default PerPage
+}
+
+/// Imposition: a grid of slots on each sheet, each slot an artboard at its trim size. Off unless
+/// the grid has more than one slot ([`Imposition::active`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Imposition {
+    /// Columns and rows of the grid (1–[`MAX_GRID`] each, at most [`MAX_SLOTS`] slots).
+    pub columns: u32,
+    pub rows: u32,
+    /// The space between columns and between rows (pt, 0–[`MAX_GAP`]).
+    pub gap_x: f64,
+    pub gap_y: f64,
+    /// The 1-based page (artboard) of each slot with [`ImpositionFill::Custom`], across then down;
+    /// slots past the end take page 1. Kept whatever the fill, so switching back finds it again.
+    pub pages: Vec<u32>,
+    pub fill: ImpositionFill,
+    /// Cut marks along the grid's cut lines (whatever `marks.trim` says).
+    pub cut_marks: bool,
+}
+
+impl Default for Imposition {
+    fn default() -> Self {
+        Self { columns: 1, rows: 1, gap_x: 0.0, gap_y: 0.0, pages: vec![], fill: ImpositionFill::PerPage, cut_marks: true }
+    }
+}
+
+impl Imposition {
+    /// The grid has more than one slot (1 × 1 prints as without imposition).
+    pub fn active(&self) -> bool {
+        u64::from(self.columns) * u64::from(self.rows) > 1
+    }
+
+    /// Refuse a grid, spaces or page numbers out of range.
+    fn check(&self) -> Result<(), PdfError> {
+        within("imposition.columns", self.columns as f64, 1.0, MAX_GRID as f64, "")?;
+        within("imposition.rows", self.rows as f64, 1.0, MAX_GRID as f64, "")?;
+        within("imposition.gapX", self.gap_x, 0.0, MAX_GAP, " pt")?;
+        within("imposition.gapY", self.gap_y, 0.0, MAX_GAP, " pt")?;
+        let (c, r) = (self.columns, self.rows);
+        let n = c as usize * r as usize;
+        if n > MAX_SLOTS {
+            return Err(PdfError::BadSetting(format!("imposition: {c} × {r} is {n} slots, at most {MAX_SLOTS}")));
+        }
+        if self.pages.len() > MAX_SLOTS {
+            return Err(PdfError::BadSetting(format!("imposition.pages: {} pages, at most {MAX_SLOTS}", self.pages.len())));
+        }
+        for (i, p) in self.pages.iter().enumerate() {
+            within(&format!("imposition.pages[{i}]"), *p as f64, 1.0, MAX_PAGE_NUMBER as f64, "")?;
+        }
+        Ok(())
+    }
+}
+
+/// Most slots of an imposition grid.
+pub const MAX_SLOTS: usize = 500;
+/// Most columns, and most rows, of an imposition grid.
+pub const MAX_GRID: u32 = 50;
+/// The widest space between slots (pt, 50 mm).
+pub const MAX_GAP: f64 = 141.732_283;
+/// The highest page number a slot can ask for.
+pub const MAX_PAGE_NUMBER: u32 = 9999;
+/// How far in from the paper's edge an imposition grid keeps at least (pt, 5 mm), whatever the
+/// margin: its cut marks stay clear of the printer's unprintable edge.
+pub const IMPOSITION_INSET: f64 = 14.173_228;
+
 /// Most copies of a job.
 pub const MAX_COPIES: u32 = 999;
 
@@ -594,7 +675,15 @@ impl PrintSettings {
                 within(&format!("output.inks[{}].angle", ink.name), a, -360.0, 360.0, "°")?;
             }
         }
+        if let Some(imp) = &self.imposition {
+            imp.check()?;
+        }
         Ok(())
+    }
+
+    /// The imposition, when it is on (present and more than one slot).
+    pub fn imposed(&self) -> Option<&Imposition> {
+        self.imposition.as_ref().filter(|i| i.active())
     }
 
     /// The paper size in points, portrait as chosen (before orientation).
