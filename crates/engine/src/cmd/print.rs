@@ -229,6 +229,7 @@ fn print(s: &mut Session, p: &Value) -> Result<Value> {
             window: sh.window,
             place: sh.place,
             area: sh.area,
+            cells: sh.cell_places(),
             marks: sh.marks.as_ref(),
             negative: sh.negative,
             ink: sh.ink.as_ref().map(|i| (i.name.as_str(), i.frequency, i.angle)),

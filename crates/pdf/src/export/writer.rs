@@ -2,7 +2,7 @@ use super::entry::RgbInCmyk;
 use super::exporter::{constant_mask, cover, to_path, writable, xf};
 use super::{
     Affine, Arc, Archival, ColorOut, Compatibility, Document, Exporter, HashSet, Image, Metadata, Node, PageSettings, PdfError, PdfVersion, Rect,
-    Shape, Size, Standard, find, krilla, rfind, write,
+    Shape, Size, Standard, Surface, find, krilla, rfind, write,
 };
 
 /// A PDF being written, shared by export and print: the file's configuration and metadata, then
@@ -45,6 +45,9 @@ pub(crate) struct Sheet<'a> {
     pub place: Affine,
     /// The art drawn, in document space (the bleed box): what lies outside it is left out.
     pub area: Rect,
+    /// With imposition, each slot's art as `(place, area)` instead of [`Self::place`] and
+    /// [`Self::area`]; empty: those.
+    pub cells: &'a [(Affine, Rect)],
     /// Clip the art to [`Self::area`].
     pub clip: bool,
     /// Printer's marks, in drawing space.
@@ -119,6 +122,7 @@ impl Writer {
         let least = 1.0 / sheet.unit;
         let size = Size::from_wh(w.max(least) as f32, h.max(least) as f32).ok_or_else(|| PdfError::BadSetting(format!("page size {w} × {h}")))?;
         let at = |b: Rect| krilla::geom::Rect::from_ltrb(b.x0 as f32, b.y0 as f32, b.x1 as f32, b.y1 as f32);
+        let group = PageGroup { pdf13: self.pdf13, cmyk: self.cmyk };
         let mut page = self.pdf.document_mut().start_page_with(PageSettings::new(size).with_trim_box(at(sheet.trim)).with_bleed_box(at(sheet.bleed)));
         let mut s = page.surface();
         let paper = Rect::new(0.0, 0.0, w, h);
@@ -126,48 +130,24 @@ impl Writer {
             cover(&mut s, paper, 255, 1.0);
         }
         // A page whose art or marks would be placed beyond [`MAX_COORD`] is left blank.
-        let fits = writable(&s, sheet.view, Rect::ZERO) && writable(&s, sheet.view * sheet.place, Rect::ZERO);
+        let fits = writable(&s, sheet.view, Rect::ZERO) && (!sheet.cells.is_empty() || writable(&s, sheet.view * sheet.place, Rect::ZERO));
         s.push_transform(&xf(sheet.view));
         let window = sheet.window.and_then(|r| to_path(&s, &r.to_path(0.1)));
         if let Some(clip) = &window {
             s.push_clip_path(clip, &krilla::paint::FillRule::NonZero);
         }
-        let placed = sheet.place != Affine::IDENTITY;
-        if placed {
-            s.push_transform(&xf(sheet.place));
-        }
-        let r = sheet.area;
-        let clip = sheet.clip.then(|| to_path(&s, &r.to_path(0.1))).flatten();
-        if let Some(clip) = &clip {
-            s.push_clip_path(clip, &krilla::paint::FillRule::NonZero);
-        }
-        // Page Isolated Blending / Page Knockout Group: the page content is one group (the PDF
-        // writer has no page group attributes; a flat PDF 1.3 file has none). In CMYK, transparency
-        // at the top of a page is put in a group of its own, whose blending space `cmyk_blending`
-        // rewrites: non-isolated only when blending on the page reaches the paper, since some
-        // readers (CoreGraphics) drop most of a page in a non-isolated group (#2156).
-        let doc = ex.doc;
-        let page_group = fits && !self.pdf13 && (doc.page_isolate || doc.page_knockout);
-        let cmyk_page_group = fits && self.cmyk && !page_group && ex.shows_transparency();
-        if page_group || (cmyk_page_group && !Node::children_blend(&doc.layers, &mut |c| c.blends_through())) {
-            s.push_isolated();
-        } else if cmyk_page_group {
-            let all = constant_mask(&mut s, r, 1.0);
-            s.push_mask(all);
-        }
-        if fits {
-            let shown = (sheet.view * sheet.place).inverse().transform_rect_bbox(paper);
-            ex.paper = if [shown.x0, shown.y0, shown.x1, shown.y1].iter().all(|v| v.is_finite()) { shown.union(r) } else { r };
-            ex.children(&mut s, &doc.layers, r);
-        }
-        if page_group || cmyk_page_group {
-            s.pop();
-        }
-        if clip.is_some() {
-            s.pop();
-        }
-        if placed {
-            s.pop();
+        if sheet.cells.is_empty() {
+            art(&mut s, ex, sheet, (sheet.place, sheet.area), paper, Some(group));
+        } else {
+            // One page group around every slot, over the drawing space the page shows.
+            let shown = sheet.view.inverse().transform_rect_bbox(paper);
+            let grouped = group.push(&mut s, ex, fits, shown);
+            for &cell in sheet.cells {
+                art(&mut s, ex, sheet, cell, paper, None);
+            }
+            if grouped {
+                s.pop();
+            }
         }
         if fits && let Some(art) = sheet.marks {
             // The drawing space the page shows (the marks' area).
@@ -238,6 +218,67 @@ impl Writer {
         self.warnings.extend(more);
         self.warnings.extend(self.rgb_in_cmyk.warning());
         Ok((crate::pdfx::finish(bytes, self.out.standard, self.pdf13)?, self.warnings))
+    }
+}
+
+/// Draw the art of `ex`'s document placed by `place` (document space → drawing space), clipped
+/// to `area` (document space) when `sheet` clips, inside `group` when given (else the caller has
+/// pushed the page group).
+fn art(s: &mut Surface, ex: &mut Exporter, sheet: &Sheet, (place, area): (Affine, Rect), paper: Rect, group: Option<PageGroup>) {
+    // Art that would be placed beyond [`MAX_COORD`] is left out.
+    let fits = writable(s, Affine::IDENTITY, Rect::ZERO) && writable(s, place, Rect::ZERO);
+    let placed = place != Affine::IDENTITY;
+    if placed {
+        s.push_transform(&xf(place));
+    }
+    let r = area;
+    let clip = sheet.clip.then(|| to_path(s, &r.to_path(0.1))).flatten();
+    if let Some(clip) = &clip {
+        s.push_clip_path(clip, &krilla::paint::FillRule::NonZero);
+    }
+    let grouped = group.is_some_and(|g| g.push(s, ex, fits, r));
+    if fits {
+        let shown = (sheet.view * place).inverse().transform_rect_bbox(paper);
+        ex.paper = if [shown.x0, shown.y0, shown.x1, shown.y1].iter().all(|v| v.is_finite()) { shown.union(r) } else { r };
+        let doc = ex.doc;
+        ex.children(s, &doc.layers, r);
+    }
+    if grouped {
+        s.pop();
+    }
+    if clip.is_some() {
+        s.pop();
+    }
+    if placed {
+        s.pop();
+    }
+}
+
+/// How a page's content is grouped: the writer's PDF 1.3 and CMYK blending flags.
+#[derive(Clone, Copy)]
+struct PageGroup {
+    pdf13: bool,
+    cmyk: bool,
+}
+
+impl PageGroup {
+    /// Page Isolated Blending / Page Knockout Group: the page content is one group (the PDF writer
+    /// has no page group attributes; a flat PDF 1.3 file has none). In CMYK, transparency at the
+    /// top of a page is put in a group of its own, whose blending space `cmyk_blending` rewrites:
+    /// non-isolated only when blending on the page reaches the paper, since some readers
+    /// (CoreGraphics) drop most of a page in a non-isolated group (#2156). `r` is the page in the
+    /// current space. Whether a group was pushed (the caller pops it).
+    fn push(self, s: &mut Surface, ex: &mut Exporter, fits: bool, r: Rect) -> bool {
+        let doc = ex.doc;
+        let page_group = fits && !self.pdf13 && (doc.page_isolate || doc.page_knockout);
+        let cmyk_page_group = fits && self.cmyk && !page_group && ex.shows_transparency();
+        if page_group || (cmyk_page_group && !Node::children_blend(&doc.layers, &mut |c| c.blends_through())) {
+            s.push_isolated();
+        } else if cmyk_page_group {
+            let all = constant_mask(s, r, 1.0);
+            s.push_mask(all);
+        }
+        page_group || cmyk_page_group
     }
 }
 

@@ -144,6 +144,13 @@ pub struct PrinterMarks {
     pub offset: f64,
 }
 
+impl Default for PrinterMarks {
+    /// No marks, Roman, with PDF export's weight and offset.
+    fn default() -> Self {
+        Self { trim: false, registration: false, color_bars: false, page_info: false, style: MarkStyle::Roman, weight: 0.25, offset: 6.0 }
+    }
+}
+
 /// Where the printer's marks of one page go ([`PrinterMarks::layout`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MarksLayout {
@@ -263,16 +270,35 @@ impl PrinterMarks {
         out
     }
 
+    /// The cut marks of an imposition grid `grid` on a page with `bleed`: for each `x` of `xs` (a
+    /// column edge) a line above the grid and one below it, for each `y` of `ys` (a row edge) one
+    /// left of it and one right of it, each [`Self::LENGTH`] long and starting where the band of
+    /// marks does. Both styles draw them as plain lines.
+    pub fn grid_cuts(&self, grid: Rect, xs: &[f64], ys: &[f64], bleed: [f64; 4]) -> Vec<(Point, Point)> {
+        let (gap, l) = (self.gap(bleed), Self::LENGTH);
+        let mut out = Vec::with_capacity(2 * (xs.len() + ys.len()));
+        for &x in xs {
+            out.push((Point::new(x, grid.y0 - gap), Point::new(x, grid.y0 - gap - l)));
+            out.push((Point::new(x, grid.y1 + gap), Point::new(x, grid.y1 + gap + l)));
+        }
+        for &y in ys {
+            out.push((Point::new(grid.x0 - gap, y), Point::new(grid.x0 - gap - l, y)));
+            out.push((Point::new(grid.x1 + gap, y), Point::new(grid.x1 + gap + l, y)));
+        }
+        out
+    }
+
     /// The marks around `trim` as a group named "Printer's Marks", with ids from `alloc` (the
-    /// group's last): the colour bar patches, then Registration lines and rings, then `info` as
-    /// point type in Registration.
-    pub fn art(&self, trim: Rect, bleed: [f64; 4], spots: &[Paint], info: &str, alloc: &mut dyn FnMut() -> NodeId) -> Node {
+    /// group's last): the colour bar patches, then Registration lines (the marks' and `cuts`, an
+    /// imposition grid's [`Self::grid_cuts`]) and rings, then `info` as point type in
+    /// Registration.
+    pub fn art(&self, trim: Rect, bleed: [f64; 4], spots: &[Paint], info: &str, cuts: &[(Point, Point)], alloc: &mut dyn FnMut() -> NodeId) -> Node {
         let m = self.layout(trim, bleed, spots);
         let reg = Appearance::basic(Paint::None, Paint::registration(), self.weight);
         let shape = |id, path, ap: &Appearance| Arc::new(Node::path(id, path, ap.clone()));
         let mut children: Vec<Arc<Node>> =
             m.patches.into_iter().map(|(r, p)| shape(alloc(), shapes::rectangle(r), &Appearance::basic(p, Paint::None, 0.0))).collect();
-        children.extend(m.lines.into_iter().map(|(a, b)| shape(alloc(), shapes::line(a, b), &reg)));
+        children.extend(m.lines.into_iter().chain(cuts.iter().copied()).map(|(a, b)| shape(alloc(), shapes::line(a, b), &reg)));
         children.extend(m.rings.into_iter().map(|(c, r)| shape(alloc(), shapes::ellipse(Rect::from_center_size(c, (2.0 * r, 2.0 * r))), &reg)));
         if let Some(at) = m.info.filter(|_| !info.is_empty()) {
             let style = CharStyle { size: Self::INFO_SIZE, fill: Paint::registration(), ..Default::default() };
@@ -354,7 +380,7 @@ mod tests {
         let wide = Rect::new(0.0, 0.0, 400.0, 100.0);
         assert_eq!(m.layout(wide, [0.0; 4], std::slice::from_ref(&spot)).patches[8].1, spot, "spot inks follow the process patches");
         let mut n = 0;
-        let g = m.art(trim, [0.0; 4], &[], "Page 1", &mut || {
+        let g = m.art(trim, [0.0; 4], &[], "Page 1", &[], &mut || {
             n += 1;
             NodeId(n)
         });
@@ -363,5 +389,41 @@ mod tests {
         assert_eq!((t.plain_text().as_str(), t.first_style().fill.is_registration()), ("Page 1", true));
         let strokes: Vec<_> = kids.iter().filter_map(|k| k.appearance.stroke()).filter(|s| !s.paint.is_none()).collect();
         assert!(strokes.len() == 24 + 8 && strokes.iter().all(|s| s.paint.is_registration()), "lines and rings in Registration");
+    }
+
+    #[test]
+    fn grid_cuts_mark_every_cut_line_outside_the_grid() {
+        let m = PrinterMarks { trim: true, ..Default::default() };
+        let g = Rect::new(0.0, 0.0, 200.0, 500.0);
+        let cuts = m.grid_cuts(g, &[0.0, 100.0, 200.0], &[0.0, 100.0, 200.0, 300.0, 400.0, 500.0], [0.0; 4]);
+        assert_eq!(cuts.len(), 3 * 2 + 6 * 2);
+        assert!(cuts.iter().all(|(a, b)| !g.contains(*a) && !g.contains(*b)));
+    }
+
+    #[test]
+    fn grid_cuts_sit_in_the_band_and_draw_with_the_marks() {
+        let m = PrinterMarks { trim: false, ..all(MarkStyle::Roman) };
+        let g = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let cuts = m.grid_cuts(g, &[100.0], &[50.0], [9.0; 4]);
+        // The band starts at the bleed (wider than the 6 pt offset) and is 18 pt deep.
+        assert_eq!(
+            cuts,
+            [
+                (Point::new(100.0, -9.0), Point::new(100.0, -27.0)),
+                (Point::new(100.0, 109.0), Point::new(100.0, 127.0)),
+                (Point::new(-9.0, 50.0), Point::new(-27.0, 50.0)),
+                (Point::new(209.0, 50.0), Point::new(227.0, 50.0)),
+            ]
+        );
+        let mut n = 0;
+        let mut alloc = || {
+            n += 1;
+            NodeId(n)
+        };
+        let g =
+            PrinterMarks { trim: false, registration: false, color_bars: false, page_info: false, ..m }.art(g, [9.0; 4], &[], "", &cuts, &mut alloc);
+        let kids = g.children().unwrap();
+        assert_eq!(kids.len(), 4, "only the cuts");
+        assert!(kids.iter().all(|k| k.appearance.stroke().is_some_and(|s| s.paint.is_registration() && s.width == 0.25)));
     }
 }

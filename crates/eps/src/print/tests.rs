@@ -26,6 +26,7 @@ fn page<'a>(d: &'a Document, marks: Option<&'a Node>) -> PrintPage<'a> {
         window: None,
         place: Affine::translate((36.0, 36.0)),
         area: d.artboards[0].rect,
+        cells: vec![],
         marks,
         negative: false,
         ink: None,

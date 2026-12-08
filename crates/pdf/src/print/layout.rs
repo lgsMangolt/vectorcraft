@@ -49,7 +49,6 @@ pub(crate) struct Layout {
     /// With imposition, the grid's slots across then down (empty without imposition).
     pub cells: Vec<LayoutCell>,
     /// With imposition, the sheet (0-based) of how many.
-    #[expect(dead_code, reason = "the page information of imposed sheets will say which sheet it is")]
     pub sheet: Option<(usize, usize)>,
 }
 

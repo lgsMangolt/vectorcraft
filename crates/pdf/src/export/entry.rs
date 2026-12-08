@@ -87,7 +87,7 @@ fn export_with_report_inner(doc: &Document, opts: &PdfOptions, left_out: &mut Ha
         vectorcraft_doc::cancel::progress(written as u64 + 1, total, &format!("Writing page {} of {total}", written + 1));
         let (m, r) = (boxes.media, boxes.bleed);
         let info = if marks.page_info { crate::marks::page_info(doc, &title, i, now) } else { String::new() };
-        let art = crate::marks::art(doc, &marks, &boxes, bleed, &info);
+        let art = crate::marks::art(doc, &marks, &boxes, bleed, &info, &[]);
         // The page is the media box, y down from its top-left corner (like ours), in units of
         // `unit` points.
         let unit = if scales { user_unit(m.width(), m.height()) } else { 1.0 };
@@ -103,6 +103,7 @@ fn export_with_report_inner(doc: &Document, opts: &PdfOptions, left_out: &mut Ha
             window: None,
             place: Affine::IDENTITY,
             area: r,
+            cells: &[],
             // Art reaches as far as the bleed: the marks lie outside it.
             clip: m != r,
             marks: art.as_ref(),

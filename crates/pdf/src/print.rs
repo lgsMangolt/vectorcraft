@@ -125,7 +125,8 @@ pub struct CellSummary {
     pub page: Option<usize>,
     /// It asks for a page that doesn't print ([`ImpositionFill::Custom`]).
     pub missing: bool,
-    /// Document space → the page (pt, y down from its top-left corner).
+    /// Document space → the page (pt, y down from its top-left corner). Meaningless for an empty
+    /// slot (`page` is `None`): it prints nothing.
     pub transform: [f64; 6],
     /// The part of the document it prints (`[x0, y0, x1, y1]`, document space): the artboard with
     /// the bleed its edges allow.
@@ -389,6 +390,9 @@ pub struct PlannedSheet {
     pub place: Affine,
     /// The art drawn, in document space (the bleed box): what lies outside it is left out.
     pub area: Rect,
+    /// With imposition, the slots that print art (empty without imposition: [`Self::place`] and
+    /// [`Self::area`]).
+    pub cells: Vec<PlannedCell>,
     /// Printer's marks, in drawing space (separated for the sheet's ink).
     pub marks: Option<Node>,
     /// Invert the page: paper black, ink clear (a film negative).
@@ -399,8 +403,22 @@ pub struct PlannedSheet {
     pub ink: Option<PrintInk>,
 }
 
+/// One slot of an imposed sheet that prints art.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlannedCell {
+    /// Document space → drawing space.
+    pub place: Affine,
+    /// The art drawn, in document space: the artboard with the bleed its edges allow.
+    pub area: Rect,
+}
+
 impl PlannedSheet {
-    fn sheet(&self) -> Sheet<'_> {
+    /// The slots' `(place, area)`, as the writers take them.
+    pub fn cell_places(&self) -> Vec<(Affine, Rect)> {
+        self.cells.iter().map(|c| (c.place, c.area)).collect()
+    }
+
+    fn sheet<'a>(&'a self, cells: &'a [(Affine, Rect)]) -> Sheet<'a> {
         Sheet {
             size: self.size,
             unit: 1.0,
@@ -410,6 +428,7 @@ impl PlannedSheet {
             window: self.window,
             place: self.place,
             area: self.area,
+            cells,
             clip: true,
             marks: self.marks.as_ref(),
             negative: self.negative,
@@ -443,13 +462,14 @@ pub fn plan<'a>(doc: &'a Document, opts: &PrintOptions) -> Result<PrintPlan<'a>,
     let sep = Separator::new(&job.doc, set);
     let plates: Vec<Document> = (0..job.plates.len()).filter_map(|p| job.ink(Some(p))).map(|i| sep.plate(&i.name)).collect();
     let marks = set.marks.printer_marks();
+    let cut_marks = set.imposed().is_some_and(|i| i.cut_marks);
     let sheets = job
         .sheets
         .iter()
         .filter_map(|(l, plate)| {
             let l = job.layouts.get(*l)?;
             let ink = job.ink(*plate);
-            let art = marks_art(&job.doc, &marks, l, ink, &title, created).map(|mut art| {
+            let art = marks_art(&job.doc, &marks, cut_marks, l, ink, &title, created).map(|mut art| {
                 if let Some(ink) = ink {
                     sep.node(&ink.name, &mut art);
                 }
@@ -463,6 +483,7 @@ pub fn plan<'a>(doc: &'a Document, opts: &PrintOptions) -> Result<PrintPlan<'a>,
                 window: l.window,
                 place: l.place,
                 area: l.area,
+                cells: l.cells.iter().filter(|c| c.artboard.is_some()).map(|c| PlannedCell { place: c.place, area: c.area }).collect(),
                 marks: art,
                 negative: set.output.image == PrintImage::Negative,
                 plate: *plate,
@@ -522,7 +543,7 @@ fn print_inner(doc: &Document, opts: &PrintOptions, left_out: &mut HashSet<Strin
     for &i in &plan.order {
         let Some(s) = plan.sheets.get(i) else { continue };
         let Some(ex) = exporters.get_mut(s.plate.unwrap_or(0)) else { continue };
-        w.page(ex, &s.sheet())?;
+        w.page(ex, &s.sheet(&s.cell_places()))?;
     }
     let overprinted = exporters.iter().any(|ex| ex.overprinted);
     let invisible = exporters.iter().any(|ex| ex.invisible);
@@ -541,14 +562,34 @@ fn print_inner(doc: &Document, opts: &PrintOptions, left_out: &mut HashSet<Strin
 }
 
 /// The printer's marks of page `l` (`None` without marks), with its page information: the
-/// title, artboard and date, the tile, and the ink with its screen.
-fn marks_art(doc: &Document, marks: &PrinterMarks, l: &Layout, ink: Option<&PrintInk>, title: &str, created: Option<i64>) -> Option<Node> {
-    if !marks.any() {
+/// title, artboard and date, the tile, and the ink with its screen. An imposed sheet has the
+/// grid's cut marks (with `cut_marks`) instead of trim marks, the other marks around the grid, and
+/// says which sheet it is instead of which artboard.
+fn marks_art(
+    doc: &Document,
+    marks: &PrinterMarks,
+    cut_marks: bool,
+    l: &Layout,
+    ink: Option<&PrintInk>,
+    title: &str,
+    created: Option<i64>,
+) -> Option<Node> {
+    let imposed = !l.cells.is_empty();
+    let marks = if imposed { PrinterMarks { trim: false, ..*marks } } else { *marks };
+    let cuts = if imposed && cut_marks {
+        marks.grid_cuts(l.trim, &cut_lines(l, |r| [r.x0, r.x1]), &cut_lines(l, |r| [r.y0, r.y1]), l.bleed)
+    } else {
+        vec![]
+    };
+    if !marks.any() && cuts.is_empty() {
         return None;
     }
     let mut info = String::new();
     if marks.page_info {
-        info = crate::marks::page_info_of(doc, title, l.artboard, created);
+        info = crate::marks::page_info_of(doc, title, if imposed { None } else { l.artboard }, created);
+        if let Some((k, n)) = l.sheet {
+            info.push_str(&format!("  ·  sheet {} of {n}", k + 1));
+        }
         if let Some((t, n)) = l.tile {
             info.push_str(&format!("  ·  tile {} of {n}", t + 1));
         }
@@ -556,6 +597,15 @@ fn marks_art(doc: &Document, marks: &PrinterMarks, l: &Layout, ink: Option<&Prin
             info.push_str(&format!("  ·  {} {} lpi {}°", ink.name, ink.frequency, ink.angle));
         }
     }
-    let boxes = PageBoxes::new(l.trim, l.bleed, marks);
-    crate::marks::art(doc, marks, &boxes, l.bleed, &info)
+    let boxes = PageBoxes::new(l.trim, l.bleed, &marks);
+    crate::marks::art(doc, &marks, &boxes, l.bleed, &info, &cuts)
+}
+
+/// The cut lines of imposed sheet `l` along one axis: both `edges` of every slot (drawing space),
+/// in order, those that touch once.
+fn cut_lines(l: &Layout, edges: impl Fn(Rect) -> [f64; 2]) -> Vec<f64> {
+    let mut v: Vec<f64> = l.cells.iter().flat_map(|c| edges(c.trim)).collect();
+    v.sort_by(f64::total_cmp);
+    v.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    v
 }

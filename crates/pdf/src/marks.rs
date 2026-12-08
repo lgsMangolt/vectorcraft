@@ -6,7 +6,7 @@ use vectorcraft_color::Paint;
 use vectorcraft_doc::marks::{MarkStyle, PrinterMarks, outset};
 use vectorcraft_doc::setup::MAX_BLEED;
 use vectorcraft_doc::{Document, Node, NodeId};
-use vectorcraft_geom::Rect;
+use vectorcraft_geom::{Point, Rect};
 
 use crate::{BleedSettings, MarkKind, MarkSettings, PdfSettings};
 
@@ -85,9 +85,10 @@ pub(crate) fn page_info_of(doc: &Document, title: &str, artboard: Option<usize>,
     info
 }
 
-/// The marks of a page as art (`None` without marks): its spot inks get colour bar patches.
-pub(crate) fn art(doc: &Document, marks: &PrinterMarks, boxes: &PageBoxes, bleed: [f64; 4], info: &str) -> Option<Node> {
-    if !marks.any() {
+/// The marks of a page as art (`None` without marks or `cuts`, an imposition grid's cut marks):
+/// its spot inks get colour bar patches.
+pub(crate) fn art(doc: &Document, marks: &PrinterMarks, boxes: &PageBoxes, bleed: [f64; 4], info: &str, cuts: &[(Point, Point)]) -> Option<Node> {
+    if !marks.any() && cuts.is_empty() {
         return None;
     }
     let spots: Vec<Paint> = doc
@@ -97,7 +98,7 @@ pub(crate) fn art(doc: &Document, marks: &PrinterMarks, boxes: &PageBoxes, bleed
         .collect();
     // The marks are drawn straight from this art, so their ids don't matter.
     let mut next = 0;
-    Some(marks.art(boxes.trim, bleed, &spots, info, &mut || {
+    Some(marks.art(boxes.trim, bleed, &spots, info, cuts, &mut || {
         next += 1;
         NodeId(next)
     }))

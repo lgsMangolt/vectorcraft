@@ -3,8 +3,9 @@
 
 use serde_json::json;
 use vectorcraft_color::{Color, Paint};
-use vectorcraft_doc::{Appearance, Document, Node};
+use vectorcraft_doc::{Appearance, Document, Node, NodeKind};
 use vectorcraft_geom::{Rect, shapes};
+use vectorcraft_testkit::raster::render_region;
 
 use crate::*;
 
@@ -30,8 +31,11 @@ fn settings(v: serde_json::Value) -> PrintSettings {
 /// A business card's width and height (90 × 50 mm), in points.
 const CARD: (f64, f64) = (255.118, 141.732);
 
-/// `n` business-card artboards side by side, each with a rectangle of its own colour covering it
-/// and a 9 pt bleed, and a 9 pt document bleed.
+/// The colour of each card's rectangle, by artboard (round after the last).
+const CARD_COLORS: [[u8; 3]; 4] = [[255, 0, 0], [0, 0, 255], [0, 255, 0], [255, 255, 0]];
+
+/// `n` business-card artboards side by side, each with a rectangle of its own colour
+/// ([`CARD_COLORS`]) covering it and a 9 pt bleed, and a 9 pt document bleed.
 fn cards(n: usize) -> Document {
     let mut d = Document::new(CARD.0, CARD.1);
     let first = d.artboards[0].clone();
@@ -48,10 +52,10 @@ fn cards(n: usize) -> Document {
         .collect();
     let layer = d.default_layer().unwrap();
     for (i, ab) in d.artboards.clone().iter().enumerate() {
-        let t = i as f32 / n.max(1) as f32;
-        let r = ab.rect.inflate(9.0, 9.0);
+        let [r, g, b] = CARD_COLORS[i % CARD_COLORS.len()].map(|c| f32::from(c) / 255.0);
+        let rect = ab.rect.inflate(9.0, 9.0);
         let id = d.alloc_id();
-        d.insert(Some(layer), 0, Node::path(id, shapes::rectangle(r), Appearance::basic(rgb(t, 1.0 - t, 0.5), Paint::None, 0.0))).unwrap();
+        d.insert(Some(layer), 0, Node::path(id, shapes::rectangle(rect), Appearance::basic(rgb(r, g, b), Paint::None, 0.0))).unwrap();
     }
     d.setup.bleed = [9.0; 4];
     d
@@ -205,4 +209,140 @@ fn imposition_ignores_scaling_with_a_warning() {
 fn too_many_sheets_are_refused_before_they_are_made() {
     let s = settings(json!({"media": "a4", "autoRotate": false, "copies": 999, "imposition": {"columns": 2, "rows": 5}}));
     assert!(matches!(preview(&cards(3), &s), Err(PdfError::BadSetting(m)) if m.contains("more than 2000 pages")));
+}
+
+#[test]
+fn a_gap_with_cut_marks_shows_half_the_gap_of_bleed() {
+    let s = settings(json!({"media": "a4", "autoRotate": false, "imposition": {"columns": 2, "rows": 5, "gapY": 5}}));
+    let c0 = preview(&cards(1), &s).unwrap().sheets[0].cells[0].clone();
+    assert!((c0.area[3] - (141.732 + 2.5)).abs() < 0.01, "half the row gap: {:?}", c0.area);
+}
+
+fn job(d: &Document, v: serde_json::Value) -> PrintReport {
+    let opts = PrintOptions { settings: settings(v), created: Some(1_791_200_000), uncompressed: true, ..Default::default() };
+    print(d, &opts).unwrap()
+}
+
+/// A printed page read back: its size and every filled path on it (bounds in page space, y
+/// down; paint), left to right.
+type Page = ((f64, f64), Vec<(Rect, Paint)>);
+
+fn pages(bytes: &[u8]) -> Vec<Page> {
+    let back = import(bytes).unwrap();
+    back.artboards
+        .iter()
+        .map(|ab| {
+            let r = ab.rect;
+            let mut paths = vec![];
+            back.walk(|n| {
+                if let (Some(b), Some(f)) = (n.path_data().and_then(|p| p.bounds()), n.appearance.fill())
+                    && f.paint.color().is_some()
+                    && b.intersect(r).area() > 0.0
+                {
+                    paths.push((b - r.origin().to_vec2(), f.paint.clone()));
+                }
+            });
+            paths.sort_by(|a, b| a.0.x0.total_cmp(&b.0.x0));
+            ((r.width(), r.height()), paths)
+        })
+        .collect()
+}
+
+fn rgb8(p: &Paint) -> [u8; 3] {
+    let c = p.color().unwrap().to_rgba8(1.0);
+    [c[0], c[1], c[2]]
+}
+
+/// The type in `n` and under it.
+fn texts(n: &Node) -> Vec<String> {
+    let mut out = vec![];
+    if let NodeKind::Text(t) = &n.kind {
+        out.push(t.plain_text());
+    }
+    for c in n.children().into_iter().flatten() {
+        out.extend(texts(c));
+    }
+    out
+}
+
+/// On the first page of `bytes`, 2 pt inside each edge of every slot of `cells` (at its middle),
+/// the slot's own card colour: no neighbour's bleed shows over it.
+fn assert_inner_edges_clean(bytes: &[u8], cells: &[CellSummary]) {
+    let back = import(bytes).unwrap();
+    let img = render_region(&back, back.artboards[0].rect, 1.0);
+    for c in cells {
+        let want = CARD_COLORS[c.page.unwrap() - 1];
+        let [x0, y0, x1, y1] = c.trim;
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        for (x, y) in [(x0 + 2.0, cy), (x1 - 2.0, cy), (cx, y0 + 2.0), (cx, y1 - 2.0)] {
+            let got = img.over_white(x as u32, y as u32);
+            assert!(got.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 40), "slot {} at ({x}, {y}): {got:?} vs {want:?}", c.slot);
+        }
+    }
+}
+
+#[test]
+fn a_card_grid_prints_ten_cards_and_cut_marks() {
+    let r = job(&cards(1), json!({"media": "a4", "autoRotate": false, "imposition": {"columns": 2, "rows": 5}}));
+    assert_eq!(r.pages, 1);
+    let p = &pages(&r.bytes)[0];
+    assert_eq!(p.1.iter().filter(|(_, paint)| rgb8(paint) == CARD_COLORS[0]).count(), 10, "ten cards");
+    // The grid's cut marks: a line above and below each of the 3 column edges, left and right of
+    // each of the 6 row edges, and no trim marks around each card.
+    let back = import(&r.bytes).unwrap();
+    let mut marks = 0;
+    back.walk(|n| marks += usize::from(n.appearance.stroke().is_some_and(|s| s.paint.is_registration())));
+    assert_eq!(marks, 3 * 2 + 6 * 2);
+}
+
+#[test]
+fn no_card_bleeds_over_its_neighbour() {
+    // A checkerboard of two cards, so a neighbour's bleed would show as the wrong colour.
+    let s = json!({"media": "a4", "autoRotate": false, "imposition": {"columns": 2, "rows": 5, "fill": "custom", "pages": [1, 2, 2, 1, 1, 2, 2, 1, 1, 2]}});
+    let r = job(&cards(2), s.clone());
+    let pv = preview(&cards(2), &settings(s)).unwrap();
+    assert_inner_edges_clean(&r.bytes, &pv.sheets[0].cells);
+}
+
+#[test]
+fn per_page_with_copies_and_separations_counts_right() {
+    let r = job(&cards(3), json!({"media": "a4", "autoRotate": false, "copies": 2, "imposition": {"columns": 2, "rows": 5}}));
+    assert_eq!(r.pages, 6);
+    let r = job(&cards(3), json!({"media": "a4", "autoRotate": false, "output": {"mode": "separations"}, "imposition": {"columns": 2, "rows": 5}}));
+    assert_eq!(r.pages, 3 * 4, "three sheets, four process plates");
+}
+
+#[test]
+fn page_info_says_which_sheet() {
+    // The page information prints as glyph outlines: its text is read from the planned marks.
+    let s = json!({"media": "a4", "autoRotate": false, "marks": {"pageInfo": true}, "imposition": {"columns": 2, "rows": 5}});
+    let r = job(&cards(2), s.clone());
+    assert_eq!(r.pages, 2);
+    let d = cards(2);
+    let plan =
+        plan(&d, &PrintOptions { settings: settings(s), title: Some("Cards".into()), created: Some(1_791_200_000), ..Default::default() }).unwrap();
+    let info = texts(plan.sheets[1].marks.as_ref().unwrap());
+    assert_eq!(info, ["Cards  ·  2026-10-05 11:33 UTC  ·  sheet 2 of 2"]);
+}
+
+#[test]
+fn for_printer_turns_the_cells_with_the_sheet() {
+    // 2 × 3, not 3 × 3: three cards across with cut marks need 820 pt, and landscape A4 keeps
+    // 813.5 pt inside the 5 mm imposition inset.
+    let s = json!({"media": "a4", "autoRotate": false, "orientation": "landscape", "imposition": {"columns": 2, "rows": 3}});
+    let opts = PrintOptions { settings: settings(s), for_printer: true, ..Default::default() };
+    let d = cards(1);
+    let plan = plan(&d, &opts).unwrap();
+    let sh = &plan.sheets[0];
+    assert!(sh.size.0 < sh.size.1, "written upright");
+    let on_page = |c: &PlannedCell| (sh.view * c.place).transform_rect_bbox(c.area);
+    assert!(sh.cells.iter().all(|c| Rect::new(0.0, 0.0, sh.size.0, sh.size.1).contains_rect(on_page(c).inset(-0.01))));
+}
+
+#[test]
+fn the_plan_has_a_cell_per_slot_for_the_writers() {
+    // The PostScript output itself is checked through file.print in Task 4.
+    let d = cards(1);
+    let plan = plan(&d, &PrintOptions { settings: settings(serde_json::from_str(A4_GRID).unwrap()), ..Default::default() }).unwrap();
+    assert_eq!(plan.sheets[0].cells.len(), 10);
 }

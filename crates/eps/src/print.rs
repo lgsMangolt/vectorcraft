@@ -26,6 +26,9 @@ pub struct PrintPage<'a> {
     pub place: Affine,
     /// The art drawn, in document space: what lies outside it is left out.
     pub area: Rect,
+    /// With imposition, each slot's art as `(place, area)` instead of [`Self::place`] and
+    /// [`Self::area`]; empty: those.
+    pub cells: Vec<(Affine, Rect)>,
     /// Printer's marks, in drawing space.
     pub marks: Option<&'a Node>,
     /// A film negative: paper black, ink clear.
@@ -59,19 +62,24 @@ fn sheet(p: &PrintPage, job: &PrintJob) -> Result<(String, Vec<Page>), String> {
     if !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0 && [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite())) {
         return Err(format!("page size {w} × {h}"));
     }
-    if !finite(p.view) || !finite(p.place) {
+    let single = [(p.place, r)];
+    let cells: &[(Affine, Rect)] = if p.cells.is_empty() { &single } else { &p.cells };
+    if !finite(p.view) || cells.iter().any(|(place, _)| !finite(*place)) {
         return Err("a page's placement is not finite".into());
     }
+    if cells.iter().any(|(_, a)| ![a.x0, a.y0, a.x1, a.y1].iter().all(|v| v.is_finite())) {
+        return Err("a page's area is not finite".into());
+    }
     let opts = |region: Rect| EpsOptions { level: job.level, region, ..EpsOptions::default() };
-    let art_opts = opts(r);
-    let art = Scene::new(p.doc, &art_opts).run();
+    // The art of each slot, drawn for its own area.
+    let arts: Vec<Page> = cells.iter().map(|(_, area)| Scene::new(p.doc, &opts(*area)).run()).collect();
     // The marks' area: the drawing space the page shows (within the tile).
     let paper = Rect::new(0.0, 0.0, w, h);
     let shown = if p.view.determinant().abs() > 1e-12 { p.view.inverse().transform_rect_bbox(paper) } else { paper };
     let shown = p.window.map_or(shown, |t| t.intersect(shown));
     let marks_opts = opts(shown);
     let marks = p.marks.map(|m| Scene::new(p.doc, &marks_opts).run_node(m));
-    let mut s = String::with_capacity(art.body.len() + art.setup.len() + 1024);
+    let mut s = String::with_capacity(arts.iter().map(|a| a.body.len() + a.setup.len()).sum::<usize>() + 1024);
     let (wi, hi) = (w.ceil() as i64, h.ceil() as i64);
     let _ = writeln!(s, "%%PageBoundingBox: 0 0 {wi} {hi}");
     if let Some((name, _, _)) = p.ink {
@@ -99,14 +107,16 @@ fn sheet(p: &PrintPage, job: &PrintJob) -> Result<(String, Vec<Page>), String> {
         ps::push_path(&mut s, &t.to_path(0.1));
         s.push_str("W\n");
     }
-    s.push_str("q\n");
-    let _ = writeln!(s, "{} cm", ps::matrix(p.place));
-    ps::push_path(&mut s, &r.to_path(0.1));
-    s.push_str("W\n");
-    s.push_str(&art.setup);
-    s.push_str(&art.body);
-    s.push_str("Q\n");
-    let mut found = vec![art];
+    for ((place, area), art) in cells.iter().zip(&arts) {
+        s.push_str("q\n");
+        let _ = writeln!(s, "{} cm", ps::matrix(*place));
+        ps::push_path(&mut s, &area.to_path(0.1));
+        s.push_str("W\n");
+        s.push_str(&art.setup);
+        s.push_str(&art.body);
+        s.push_str("Q\n");
+    }
+    let mut found = arts;
     if let Some(m) = marks {
         // The marks' spot colour spaces are defined after the art is drawn: names may be reused.
         s.push_str(&m.setup);
