@@ -1,4 +1,4 @@
-# Impressão no estilo do CorelDRAW: montagem, Print Preview e diálogo Imprimir
+# Impressão no estilo do CorelDRAW: imposição, Visualizar impressão e diálogo Imprimir
 
 Data: 2026-12-07. Fork: `lgsMangolt/vectorcraft`, branch `codex/cdr-import`.
 
@@ -16,27 +16,44 @@ posição da folha mostra um número, que é a página do documento que sai ali:
 todas em "1" saem várias cópias da página 1; trocando uma posição para "2", só
 aquela posição sai com a página 2.
 
-Sucesso: abrir um cartão, ir ao Print Preview, pôr 3 × 2 na folha, conferir as
-marcas de corte, trocar o número de alguma posição se precisar e imprimir; a
-folha que sai é a que o preview mostrou.
+O uso mais comum dele (resposta de 2026-12-08) é **uma folha por página**: um
+documento com 3 cartões sai em 3 folhas, a folha 1 toda com o cartão 1, a folha
+2 toda com o cartão 2, e assim por diante. Misturar páginas na mesma folha
+existe, mas é o caso menos comum.
+
+Sucesso: abrir um cartão, ir à Visualizar impressão, pôr 2 × 5 na folha,
+conferir as marcas de corte e o resumo ao lado do Imprimir, e imprimir; as
+folhas que saem são as que a tela mostrou.
+
+**Maquete aprovada como referência visual:**
+`docs/superpowers/specs/2026-12-07-impressao-maquete.html` (abre no navegador,
+é clicável). Ela passou por uma crítica de UX (23/40 na primeira versão) e esta
+é a versão corrigida com os 3 problemas principais. Onde o texto e a maquete
+divergirem, vale o texto.
+
+**Nomes:** a tela usa os nomes do Corel em português (escolha do Lucas):
+**Visualizar impressão** (não "Print Preview"), **Imposição** (a ferramenta e o
+ajuste; "montagem" neste texto é o mesmo assunto), **Orientação**. Termos fixos
+na tela: *folha* = a folha de papel, *casa* = cada posição da grade, *página* =
+página (prancheta) do documento.
 
 ## Partes e ordem
 
 O trabalho tem três partes, feitas nesta ordem. Cada uma pode ir para o Lucas
 usar antes da próxima.
 
-1. **Montagem** (motor + Print Preview grande): várias peças por folha, número
+1. **Montagem** (motor + Visualizar impressão grande): várias peças por folha, número
    da página em cada posição, espaçamento e marcas de corte. É o que ele usa
    todo dia, e sem ela o Fork não substitui o Corel.
-2. **Ajustar posição e tamanho** no Print Preview (quando não há montagem).
+2. **Ajustar posição e tamanho** na Visualizar impressão (quando não há montagem).
 3. **Janela Imprimir** com as abas e a aba Geral do Corel.
 
 ## Objetivos
 
 - A montagem existe no **motor de impressão** (escolha do Lucas, caminho 1):
-  a impressora, o PDF, o Print Preview e a automação pela porta 18979 usam o
+  a impressora, o PDF, a Visualizar impressão e a automação pela porta 18979 usam o
   mesmo cálculo e saem iguais.
-- Print Preview em **janela grande sobre o app** (escolha do Lucas, opção A).
+- Visualizar impressão em **janela grande sobre o app** (escolha do Lucas, opção A).
 - Janela Imprimir com o layout do Corel, substituindo a atual.
 
 ## Fora do escopo
@@ -75,7 +92,7 @@ usar antes da próxima.
   mas preview, PDF e automação divergiriam, e escala e marcas brigariam com a
   montagem. Descartada.
 
-**Print Preview.**
+**Visualizar impressão (o Print Preview do Corel).**
 - **A. Janela grande sobre o app (escolhida pelo Lucas).** Desenhada pelo
   sistema de diálogos que já existe (`DialogSpec.window`); pouco risco, igual no
   desktop e na web.
@@ -99,16 +116,20 @@ Um objeto novo nas configurações de impressão (`PrintSettings`), por exemplo
 - `pages`: o número da página (1-based, a prancheta) de cada posição, lido da
   esquerda para a direita e de cima para baixo. Lista vazia ou curta: as
   posições sem número usam a página 1. Números acima de 9999 são recusados.
-- `fill`: `custom` (padrão: cada posição usa o seu número em `pages`; é o uso
-  do Lucas, tudo em 1 e uma posição trocada para 2) ou `sequence` (1, 2, 3…;
-  quando o documento tem mais páginas que posições, sai mais uma folha com as
-  próximas, e a última folha deixa vazias as posições que sobram). Com
-  `sequence`, `pages` é ignorado mas não apagado: voltar para `custom` traz os
-  números de antes.
-- Os botões da tela: **Todas iguais** pergunta um número (padrão: o da posição
-  selecionada) e grava esse número em todas as posições de `pages`, apagando as
-  edições (dá para voltar com Cancelar no diálogo); **Em sequência** só muda
-  `fill`. Decisão minha.
+- `fill`, com três valores:
+  - `perPage` (**padrão**, o uso mais comum do Lucas): uma folha para cada
+    página do intervalo, com todas as posições daquela página. 3 páginas e
+    2 × 5 dão 3 folhas de 10.
+  - `custom`: uma folha só, cada posição com o seu número em `pages` (tudo em
+    1 e uma posição trocada para 2, por exemplo).
+  - `sequence`: 1, 2, 3… pelas posições; quando o documento tem mais páginas
+    que posições, sai mais uma folha com as próximas, e a última folha deixa
+    vazias as posições que sobram (a tela avisa quantas).
+  Trocar de `fill` não apaga `pages`: voltar para `custom` traz os números de
+  antes.
+- Não há botão "Todas iguais" com pergunta (a maquete antiga tinha): no modo
+  `custom` a tela seleciona várias casas e aplica uma página a todas de uma vez
+  (ver "Na Visualizar impressão"). Decisão tirada da crítica da maquete.
 - `cutMarks`: marcas de corte da grade (padrão ligado), independente de
   `marks.trim`.
 - `margin` continua sendo a margem que a impressora não imprime. Com a montagem
@@ -143,7 +164,8 @@ Como a folha é montada:
   informação da página continuam, posicionados em volta da borda de fora da
   grade (com a sangria); a informação da página traz o nome do documento e
   "folha n de N". Decisões minhas.
-- Cópias: com montagem, `copies` é o número de folhas de cada folha montada.
+- Cópias: com montagem, `copies` é o número de cópias de cada folha montada
+  (3 folhas por página × 2 cópias = 6 folhas).
 - Com montagem ligada, `scaling` (escala, ajustar, lado a lado) e `placement`
   não se aplicam: a grade define o tamanho e o lugar. A tela deixa esses campos
   desabilitados com uma dica, e o motor avisa se vierem preenchidos.
@@ -158,52 +180,87 @@ as células: o PDF de `print` (que é o que o desktop manda para a impressora
 pela `craft-print`), o PostScript e o `preview`. O `preview` devolve as células de cada folha para a
 tela desenhar.
 
-### No Print Preview
+### Na Visualizar impressão
 
-Com a montagem a janela de preview mostra a barra da montagem (como a segunda
-tela do Corel que o Lucas mandou):
+Com a imposição a janela mostra a barra da Imposição em **duas linhas**,
+separando os dois trabalhos (quantas cabem e qual página vai onde):
 
 ```
-┌ Print Preview ─ cartao.vectorcraft ────────────────────────────────────────┐
-│ Estilo: [Personalizado ▾] [Opções…] [🖨 Imprimir]  Zoom: [Página ▾] [Fechar]   │
-│ Montagem: [▦ 3 ⇅] colunas [▤ 2 ⇅] linhas  Espaço: [0 mm] [0 mm]             │
-│ [Máximo que cabe] [Todas iguais] [Em sequência]  [✓] Marcas de corte         │
-├───┬────────────────────────────────────────────────────────────────────────┤
-│ ↖ │          ✂▼          ✂▼                                                │
-│ ▦ │     ┌────────┬────────┬────────┐                                       │
-│ 🔍 │     │   1    │   1    │   1    │   ← número grande sobre cada posição  │
-│   │  ✂▶ ├────────┼────────┼────────┤ ◀✂     (com a ferramenta Montagem)    │
-│   │     │   1    │   2    │   1    │                                       │
-│   │     └────────┴────────┴────────┘                                       │
-│   │          ✂▲          ✂▲                                                │
-├───┴────────────────────────────────────────────────────────────────────────┤
-│ ◀ Folha 1 de 1 ▶     3 × 2 · Carta · Retrato · página 1 ×5, página 2 ×1    │
-└────────────────────────────────────────────────────────────────────────────┘
+┌ Visualizar impressão ─ cartoes.vectorcraft ─────────────────────── [✕] ┐
+│ Estilo: [Personalizado ▾] [Salvar estilo]  Zoom: [Página ▾] [Tela cheia]  [Fechar Esc] │
+│ Grade    Colunas [2] Linhas [5] Espaço H [0] mm  Espaço V [0] mm  [Máximo que cabe (2 × 5)] │
+│ Páginas  [Uma folha por página|Escolher por casa|Em sequência]  … [Desfazer]          │
+├────┬───────────────────────────────────────────────────────────────────┤
+│ S  │            C1         C2                                          │
+│ I  │       ┌──────────┬──────────┐                                     │
+│ C  │   L1  │ arte  1  │ arte  1  │  número grande sobre a arte real     │
+│ Z  │   L2  │ Casa 3   │ Casa 4   │  (C1/L1 só no modo Escolher por casa)│
+│    │       └──────────┴──────────┘                                     │
+├────┴───────────────────────────────────────────────────────────────────┤
+│ ✓ 3 folhas A4 · Epson L3250 · 10 por folha, uma folha para cada página · marcas de corte: sim │
+│ ‹ [Folha 1] Folha 2  Folha 3 ›   A4 Retrato   Impressora: Epson L3250   [Imprimir] │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Ferramentas à esquerda: Seleção, **Montagem** e Zoom.
-- Com a ferramenta Montagem, cada posição mostra a peça em cinza claro com o
-  número da página grande por cima e uma setinha indicando o topo (como no
-  Corel). Clicar numa posição seleciona e deixa digitar o número; as setas do
-  teclado andam entre posições e +/− mudam o número. As tesourinhas mostram cada
-  linha de corte.
-- Com a ferramenta Seleção, a folha mostra a impressão de verdade (as peças
-  com a arte), como no primeiro print do Corel, com as marcas de corte.
-- Campos de colunas, linhas e espaço atualizam a folha na hora. "Máximo que
-  cabe" preenche colunas e linhas com o máximo para o papel e o espaço atuais.
-  "Todas iguais" e "Em sequência" mudam `fill`.
-- Uma caixa "Usar montagem" (ou colunas e linhas em 1 × 1) liga e desliga.
-- O rodapé troca de folha quando há mais de uma e resume a folha (grade, papel,
-  orientação, quantas de cada página).
+- **Ferramentas à esquerda**, com letra de atalho mostrada no botão e na dica:
+  Seleção (**S**), **Imposição** (**I**), Marcas de corte (**C**) e Zoom (**Z**).
+- **A arte de verdade aparece em cada casa.** Com a ferramenta Imposição, o
+  número da página fica grande **por cima** da arte (com contorno branco para
+  ler sobre qualquer cor), e cada casa mostra "Casa N" num canto. Com Seleção
+  a folha mostra só a impressão, sem números. Uma casa que pede página que não
+  existe fica com borda e ícone de erro e o texto "página não existe" (não só
+  a cor).
+- **Linha Grade:** colunas, linhas e espaço atualizam a folha na hora. Valores
+  inteiros e com limite (1–50, espaço 0–50 mm). "Máximo que cabe" mostra no
+  próprio botão quanto cabe.
+- **Linha Páginas:** os três modos de `fill` num seletor de três botões.
+  - Uma folha por página: dica "Cada folha sai toda com uma página: 3 folhas".
+  - Em sequência: avisa quantas casas ficam vazias na última folha.
+  - Escolher por casa: aparecem os botões das páginas do documento ("1 · Ana",
+    "2 · Bruno"…, só as que existem) que aplicam a página às casas
+    selecionadas, e "Selecionar todas".
+- **Selecionar casas (modo Escolher por casa):** clique escolhe uma;
+  Shift+clique escolhe o retângulo desde a última; Ctrl+clique soma ou tira;
+  arrastar no fundo desenha uma caixa; clicar no cabeçalho **C1…** ou **L1…**
+  pega a coluna ou a linha inteira.
+- **Teclado:** as setas andam entre casas (Shift+setas estendem a seleção);
+  as teclas **1–9** põem aquela página nas casas selecionadas (número acima das
+  páginas do documento é recusado com aviso); **Ctrl+A** seleciona todas;
+  **Ctrl+Z** desfaz qualquer mudança da imposição (grade, espaço, modo,
+  páginas); **PgUp/PgDn** trocam de folha; **Ctrl+P** imprime; **Esc** fecha.
+- **Não cabe:** uma faixa vermelha acima da folha (nunca por cima das casas)
+  diz "A grade 3 × 6 não cabe: nesta folha cabem no máximo 2 × 5" com os botões
+  "Usar 2 × 5" e "Desfazer". As casas não saem para fora da folha no desenho.
+- **Conferir antes de imprimir:** uma linha de resumo fica logo acima do
+  rodapé, ao lado do Imprimir, nesta tela e no diálogo Imprimir: número total
+  de folhas (folhas × cópias), papel, impressora, o que vai em cada folha
+  (`perPage`: "10 por folha, uma folha para cada página"; `custom`: "pág.1 ×8,
+  pág.2 ×2"; `sequence`: "páginas 1–12 em sequência") e se há marcas de corte.
+- **O botão Imprimir muda com os problemas:** normal quando está tudo certo;
+  "Imprimir mesmo assim (1 problema)" em cor de alerta quando há casa com
+  página que não existe (ela sai vazia); desabilitado com "Não cabe na folha"
+  quando a grade não cabe (o motor recusaria).
+- O rodapé troca de folha pelas abas "Folha 1, Folha 2…" e mostra a impressora.
+- Colunas e linhas em 1 × 1 desligam a imposição.
 - Tudo o que é desenhado vem de `print.preview`: a tela não calcula a grade.
+
+### Teclado e leitor de tela
+
+Decidido agora, para o egui já nascer assim: todo controle novo alcançável pelo
+Tab com foco visível; abas do diálogo navegáveis pelas setas; ferramentas,
+casas e botões só com ícone ("?", miniatura ↗) com nome acessível (AccessKit),
+por exemplo "Casa 6, página 4, erro: página não existe, selecionada"; avisos
+de problema anunciados quando aparecem.
 
 ### Pela automação
 
 O mesmo objeto `imposition` em `print.setup`, `print.preview` e `file.print`,
 documentado na descrição dos comandos, com testes. `ui.dialog.set` aceita os
-campos (`imposition.columns` etc.) no diálogo Imprimir e no preview.
+campos (`imposition.columns` etc.) no diálogo Imprimir e no preview. Sem
+`fill`, vale `perPage` (o padrão da tela); a montagem continua desligada quando
+`imposition` não vem, e tudo imprime como hoje.
 
-## Parte 2: posição e tamanho no Print Preview
+## Parte 2: posição e tamanho na Visualizar impressão
 
 Quando a montagem está desligada:
 
@@ -221,8 +278,8 @@ Quando a montagem está desligada:
 Comum à janela de preview (partes 1 e 2):
 
 ```
-┌ Print Preview ─ documento.vectorcraft ─────────────────────────────────┐
-│ Estilo: [Personalizado ▾] [Opções…] [🖨 Imprimir]  Zoom: [Página ▾] [Fechar]│
+┌ Visualizar impressão ─ documento.vectorcraft ──────────────────────────┐
+│ Estilo: [Personalizado ▾] [Opções…] [Imprimir]  Zoom: [Página ▾] [Fechar]   │
 │ X:[ 10 mm] Y:[ 20 mm]  L:[150 mm] A:[ 90 mm] [🔒]  Escala:[100 %]  [Posição ▾]│
 ├───┬──────────────────────────────────────────────────────────────────────┤
 │ ↖ │                  ┌───────────────────────┐                          │
@@ -235,8 +292,9 @@ Comum à janela de preview (partes 1 e 2):
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Abre pelo botão Print Preview do diálogo Imprimir e por Arquivo › Print
-  Preview… (com os ajustes salvos no documento). Ocupa quase todo o app.
+- Abre pelo botão Visualizar impressão do diálogo Imprimir e por Arquivo ›
+  Visualizar impressão… (com os ajustes salvos no documento). Ocupa quase todo
+  o app. Ícones desenhados em código (nada de emoji como 🖨 na tela final).
 - Barra de cima: Estilo de impressão, Opções… (volta ao diálogo Imprimir),
   Imprimir (guarda os ajustes e imprime), Zoom (Página inteira, Largura, 50%,
   100%, 200%; roda do mouse também) e Fechar.
@@ -244,7 +302,7 @@ Comum à janela de preview (partes 1 e 2):
   menu, Fechar guarda os ajustes no documento (como Aplicar).
 - **Impressora:** o app passa a lembrar a última impressora usada (nas
   preferências do app, não no documento). O diálogo Imprimir abre nela, e não na
-  padrão do sistema; se ela sumiu, volta para a padrão. O Print Preview mostra
+  padrão do sistema; se ela sumiu, volta para a padrão. A Visualizar impressão mostra
   "Impressora: Canon C7260" no rodapé, como o Corel, e o Imprimir dele usa essa
   impressora. Assim um trabalho não vai para outra impressora por engano
   (decisão minha).
@@ -268,7 +326,9 @@ Comum à janela de preview (partes 1 e 2):
 │ └──────────────────────────────┘                                    │
 │ Estilo de impressão: [Personalizado (não salvo) ▾] [Salvar como…]   │
 ├─────────────────────────────────────────────────────────────────────┤
-│ [?] [Print Preview] [↗]              [Imprimir] [Cancelar] [Aplicar]│
+│ ✓ 3 folhas A4 · Canon C7260 · 10 por folha, uma folha para cada página│
+├─────────────────────────────────────────────────────────────────────┤
+│ [?] [Visualizar impressão] [↗]       [Imprimir] [Cancelar] [Aplicar]│
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -278,12 +338,18 @@ Comum à janela de preview (partes 1 e 2):
   - **Composto:** Output e Graphics de hoje.
   - **Layout:** papel (tamanho, largura, altura), orientação, girar
     automaticamente, transverso, camadas a imprimir, ignorar pranchetas, pular
-    pranchetas vazias, posição, escala, lado a lado, e a **montagem** (colunas,
-    linhas, espaço, todas iguais/em sequência, marcas de corte; os números por
-    posição se editam no Print Preview).
+    pranchetas vazias, posição, escala, lado a lado, e a **Imposição**
+    (colunas, linhas, espaço e o modo das páginas: Uma folha por página /
+    Escolher por casa / Em sequência), com o botão "Editar na Visualizar
+    impressão…" e a frase "É a mesma configuração da Visualizar impressão", para
+    não parecer um segundo ajuste. A página de cada casa só se escolhe na
+    Visualizar impressão. Com a imposição ligada, posição e escala ficam
+    desabilitadas com a dica do porquê.
   - **Pré-impressão:** Marks and Bleed de hoje.
-  - **Problemas:** o Summary de hoje. O rótulo mostra a contagem de avisos
-    ("1 Problema") com ícone de aviso, ou "Sem problemas".
+  - **Problemas:** o Summary de hoje. O rótulo mostra a contagem ("⚠ 2
+    problemas") ou "Sem problemas". Cada item diz se é Erro ou Aviso e, quando
+    dá, traz o conserto: "Ir para a casa 6" (abre a Visualizar impressão com a
+    casa selecionada) ou "Usar o máximo que cabe".
   - Advanced de hoje é dividido entre Composto (saída e imagem) e
     Pré-impressão (página) pelo assunto de cada campo.
 - **Destino:** lista de impressoras de hoje (com "PDF File" e a impressora
@@ -299,9 +365,14 @@ Comum à janela de preview (partes 1 e 2):
   muda com Agrupar) e Agrupar; Ordem inversa logo abaixo.
 - **Estilo de impressão:** a predefinição de impressão de hoje (com
   "Personalizado (não salvo)" quando difere); Salvar como… é o Save Preset….
-- **Botões:** ? (ajuda de impressão, desabilitado se não houver), Print Preview
+- **Resumo antes de imprimir:** a mesma linha da Visualizar impressão (folhas,
+  impressora, o que vai em cada folha, marcas), logo acima dos botões; fica em
+  cor de alerta quando há problema.
+- **Botões:** ? (ajuda de impressão, desabilitado se não houver), Visualizar impressão
   (abre a janela grande), ↗ (mostra ou esconde uma miniatura da folha ao lado
-  do diálogo), Imprimir (guarda e imprime), Cancelar (fecha sem guardar),
+  do diálogo), Imprimir (guarda e imprime; muda para "Imprimir mesmo assim
+  (1 problema)" ou fica desabilitado em "Não cabe na folha", como na
+  Visualizar impressão), Cancelar (fecha sem guardar),
   Aplicar (guarda no documento e **não fecha**).
 - O editor de predefinição usa as mesmas abas, com o nome no lugar do Estilo e
   sem Destino.
@@ -322,7 +393,7 @@ Comum à janela de preview (partes 1 e 2):
 - É coisa só do Fork: os commits não mexem nos documentos de paridade com o
   Illustrator do upstream (`target-app-parity.md`, `gaps.md`, `roadmap.md`,
   `ROADMAP.md`); a mudança é registrada em `docs/windows-cdr-fork.md`.
-- Só existe um diálogo aberto por vez (`app.ui.dialog`): o Print Preview pode
+- Só existe um diálogo aberto por vez (`app.ui.dialog`): a Visualizar impressão pode
   ser um tipo de diálogo próprio que recebe os campos do Imprimir e os devolve.
 - Avisar o usuário quando um build novo precisar ser instalado: o Fork
   instalado fica em `%LOCALAPPDATA%\Programs\VectorCraftFork\desktop-cdr\
@@ -332,7 +403,7 @@ Comum à janela de preview (partes 1 e 2):
 
 - Nome e formato exatos do objeto de montagem e das células no plano, desde que
   sigam o que está acima e não mudem os campos existentes.
-- Como o Print Preview troca com o diálogo Imprimir e onde ficam os arquivos.
+- Como a Visualizar impressão troca com o diálogo Imprimir e onde ficam os arquivos.
 - Divisão campo a campo do Advanced entre Composto e Pré-impressão.
 - Tamanhos de alças, zoom mínimo e máximo, margens da janela grande, desenho das
   tesouras e do número em cada posição.
@@ -347,14 +418,21 @@ Comum à janela de preview (partes 1 e 2):
 
 - Montagem: um cartão 90 × 50 mm em A4 com 2 × 5 e espaço 0 sai com 10 cartões
   colados, marcas de corte em cada linha de corte e nenhuma sangria invadindo;
-  trocando uma posição para a página 2, só ela muda; "Em sequência" com 12
-  páginas e 10 posições dá 2 folhas, a segunda com 2 peças. O mesmo pelo PDF,
+  com o padrão "Uma folha por página", um documento de 3 páginas sai em 3
+  folhas, cada uma com 10 da mesma página; em "Escolher por casa", trocando uma
+  posição para a página 2, só ela muda; "Em sequência" com 12 páginas e 10
+  posições dá 2 folhas, a segunda com 2 peças. O mesmo pelo PDF,
   pela impressora e por `file.print` via porta 18979. Uma grade que não cabe é
   recusada com a mensagem de quantas cabem.
-- Preview: abre grande; com a ferramenta Montagem dá para clicar e digitar o
-  número de uma posição; com Seleção (sem montagem) arrastar e puxar um canto
-  mudam X, Y, Largura e Altura; Fechar volta ao Imprimir com esses valores.
-- Diálogo: seis abas, aba Geral como o desenho; Aplicar guarda sem fechar;
+- Visualizar impressão: abre grande; mostra a arte com o número por cima;
+  troca de folha pelas abas; em "Escolher por casa" seleciona várias casas
+  (clique, Shift, Ctrl, caixa, C1/L1) e põe a página com um botão ou com as
+  teclas 1–9; Ctrl+Z desfaz; tudo funciona só com teclado; o resumo mostra o
+  total de folhas; o Imprimir avisa ou bloqueia nos problemas; com Seleção (sem
+  montagem) arrastar e puxar um canto mudam X, Y, Largura e Altura; Fechar ou
+  Esc volta ao Imprimir com esses valores.
+- Diálogo: seis abas navegáveis pelas setas, aba Geral como o desenho; o
+  resumo acima dos botões; "Ir para a casa N" na aba Problemas; Aplicar guarda sem fechar;
   Cancelar descarta; a automação continua funcionando com os mesmos campos.
 - Testes do motor para a grade, os números por posição, a sequência, o espaço,
   o recorte de sangria, as marcas e o erro de não caber; testes de UI headless

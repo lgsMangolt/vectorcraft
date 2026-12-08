@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Maquetes – Impressão do Fork (v2)</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",Tahoma,sans-serif;font-size:13px;background:#d9dde3;color:#1d1d1d}
+  ::selection{background:#cfe0f7}
+  :focus-visible{outline:2px solid #2f6fca;outline-offset:2px}
+  header.top{background:#2b2f36;color:#fff;padding:10px 20px;display:flex;gap:12px;align-items:center}
+  header.top h1{font-size:16px;margin:0 8px 0 0;font-weight:600}
+  header.top button{background:#444b55;color:#fff;border:1px solid #5b6370;padding:6px 14px;border-radius:4px;cursor:pointer;font:inherit}
+  header.top button[aria-pressed=true]{background:#2f6fca;border-color:#2f6fca}
+  .note{max-width:1180px;margin:14px auto 0;background:#fff8d6;border:1px solid #d8c25a;padding:8px 12px;border-radius:4px;line-height:1.5}
+  .note kbd{font:12px Consolas,monospace;background:#fff;border:1px solid #b9a84f;border-radius:3px;padding:0 4px}
+  .stage{padding:16px 20px 30px;display:flex;justify-content:center}
+  .hidden{display:none!important}
+
+  /* janela */
+  .win{background:#f3f3f3;border:1px solid #8a8f98;box-shadow:0 10px 28px rgba(0,0,0,.22);border-radius:6px;overflow:hidden}
+  .titlebar{background:#fff;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ddd}
+  .xbtn{border:none;background:none;width:30px;height:24px;cursor:pointer;color:#444;border-radius:3px;font:inherit}
+  .xbtn:hover{background:#e8e8e8}
+  fieldset{border:1px solid #c4c4c4;border-radius:3px;margin:0 0 10px;padding:8px 10px 10px}
+  legend{padding:0 4px;color:#333}
+  label{display:inline-flex;align-items:center;gap:5px}
+  select,input[type=text],input[type=number]{font:inherit;padding:3px 5px;border:1px solid #8a8f98;border-radius:2px;background:#fff;color:#1d1d1d}
+  input:disabled,select:disabled{background:#eee;color:#6b6b6b}
+  .btn{font:inherit;padding:5px 12px;border:1px solid #8a8f98;background:#fdfdfd;border-radius:3px;cursor:pointer;color:#1d1d1d;display:inline-flex;align-items:center;gap:6px}
+  .btn:hover:not(:disabled){background:#eef3fa}
+  .btn:disabled{color:#6b6b6b;cursor:not-allowed;background:#f1f1f1}
+  .btn.primary{background:#2f6fca;border-color:#2a62b3;color:#fff}
+  .btn.primary:hover:not(:disabled){background:#295fae}
+  .btn.primary.warn{background:#b8411f;border-color:#9e3719}
+  .btn.primary:disabled{background:#c9ced6;border-color:#b5bbc4;color:#4a4f57}
+  .btn svg{width:16px;height:16px}
+  .row{display:flex;gap:8px;align-items:center;margin:5px 0}
+  .lbl{width:96px;color:#333}
+  .muted{color:#6b6b6b}
+  .hint{font-size:12px;color:#4a5260}
+  kbd{font:11px Consolas,monospace;border:1px solid #b5bbc4;border-bottom-width:2px;border-radius:3px;padding:0 3px;background:#fff;color:#333}
+
+  /* diálogo */
+  #dlg{width:660px}
+  .tabs{display:flex;padding:8px 10px 0;gap:2px;border-bottom:1px solid #b5b5b5}
+  .tab{font:inherit;padding:6px 12px;border:1px solid transparent;border-bottom:none;cursor:pointer;border-radius:3px 3px 0 0;color:#333;background:none}
+  .tab[aria-selected=true]{background:#fff;border-color:#b5b5b5;border-top:2px solid #2f6fca;margin-bottom:-1px;color:#111}
+  .tab .warnico{color:#b8411f;font-weight:700}
+  .tabbody{background:#fff;padding:14px;min-height:372px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .summary{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#eef3fa;border-top:1px solid #c9d3e0;font-size:12.5px;color:#22303f}
+  .summary svg{flex:none;width:16px;height:16px}
+  .summary.bad{background:#fbece7;border-color:#e3b6a6;color:#6e2410}
+  .foot{display:flex;align-items:center;gap:6px;padding:10px;border-top:1px solid #ddd}
+  .grow{flex:1}
+  .problist{list-style:none;margin:0;padding:0}
+  .problist li{display:flex;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid #eee}
+  .tag{font-size:11px;font-weight:600;padding:1px 6px;border-radius:3px}
+  .tag.err{background:#fbe1d9;color:#8a2c12}
+  .tag.wrn{background:#fff1c7;color:#6d5200}
+
+  /* Visualizar impressão */
+  #pv{width:1180px;height:800px;display:flex;flex-direction:column}
+  .menubar{display:flex;gap:16px;padding:4px 10px;background:#fff;border-bottom:1px solid #ddd;color:#333}
+  .toolbar{display:flex;gap:8px;align-items:center;padding:6px 10px;background:#f7f7f7;border-bottom:1px solid #d5d5d5}
+  .sep{width:1px;height:22px;background:#c4c4c4}
+  .propbar{background:#eef2f7;border-bottom:1px solid #c9d3e0;padding:5px 10px}
+  .prow{display:flex;gap:10px;align-items:center;min-height:32px;flex-wrap:wrap}
+  .prow + .prow{border-top:1px solid #d6dee9;margin-top:4px;padding-top:4px}
+  .gname{font-weight:600;color:#22303f;width:64px}
+  .propbar input[type=number]{width:56px}
+  .seg{display:inline-flex;border:1px solid #8a8f98;border-radius:3px;overflow:hidden}
+  .seg button{font:inherit;border:none;border-right:1px solid #b5bbc4;background:#fff;padding:4px 10px;cursor:pointer;color:#1d1d1d}
+  .seg button:last-child{border-right:none}
+  .seg button[aria-pressed=true]{background:#2f6fca;color:#fff}
+  .seg button:disabled{color:#8a8f98;cursor:not-allowed}
+  .pgbtn .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
+  .body{flex:1;display:flex;min-height:0}
+  .toolbox{width:56px;background:#f7f7f7;border-right:1px solid #d5d5d5;display:flex;flex-direction:column;align-items:center;padding-top:8px;gap:4px}
+  .tool{width:44px;height:44px;border:1px solid transparent;border-radius:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;background:none;position:relative}
+  .tool:hover{background:#e9eef5}
+  .tool[aria-pressed=true]{background:#d6e6fb;border:2px solid #2f6fca}
+  .tool svg{width:22px;height:22px}
+  .tool .k{position:absolute;right:2px;bottom:1px;font-size:10px;color:#4a5260}
+  .canvasWrap{flex:1;display:flex;flex-direction:column;min-width:0}
+  .banner{background:#b8411f;color:#fff;padding:6px 12px;display:flex;gap:10px;align-items:center}
+  .banner .btn{padding:2px 10px}
+  .canvas{flex:1;background:#8e939b;overflow:auto;display:grid;place-items:center;padding:12px}
+  .canvas svg{display:block}
+  .slot{cursor:pointer;outline:none}
+  .slot:focus-visible .ring{stroke:#111;stroke-width:3;stroke-dasharray:5 3}
+  .hdr{cursor:pointer}
+  .hdr:hover rect{fill:#2f6fca}
+  .status{display:flex;gap:16px;align-items:center;padding:5px 10px;background:#f7f7f7;border-top:1px solid #d5d5d5}
+  .sheets{display:flex;gap:2px;align-items:center}
+  .sheets button{font:inherit;padding:2px 9px;border:1px solid #8a8f98;background:#fff;cursor:pointer;border-radius:2px}
+  .sheets button[aria-current=true]{background:#2f6fca;border-color:#2f6fca;color:#fff}
+  .err{color:#b8411f;font-weight:600}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#22303f;color:#fff;padding:9px 16px;border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.25);opacity:0;transition:opacity .2s ease-out;pointer-events:none}
+  #toast.on{opacity:1}
+  svg text{user-select:none}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Maquetes da impressão do Fork</h1>
+  <button id="bDlg" aria-pressed="true">1. Janela Imprimir</button>
+  <button id="bPv" aria-pressed="false">2. Visualizar impressão</button>
+</header>
+<div class="note">Maquete para aprovar o visual, ainda sem código no Fork. Arrumação do CorelDRAW, sem os ícones dele.
+  <b>Novo:</b> o padrão é <b>uma folha por página</b> (abas Folha 1, 2, 3 embaixo). Em <b>Escolher por casa</b>: clique, <kbd>Shift</kbd>+clique, <kbd>Ctrl</kbd>+clique, arraste uma caixa ou clique em L1/C1; depois aperte o botão da página ou as teclas <kbd>1</kbd>–<kbd>3</kbd>. <kbd>Ctrl</kbd>+<kbd>Z</kbd> desfaz, <kbd>Ctrl</kbd>+<kbd>A</kbd> seleciona todas, setas andam entre casas. Ferramentas: <kbd>S</kbd> <kbd>I</kbd> <kbd>C</kbd> <kbd>Z</kbd>. Imprimir: <kbd>Ctrl</kbd>+<kbd>P</kbd>. Voltar: <kbd>Esc</kbd>.</div>
+
+<!-- ================= 1. JANELA IMPRIMIR ================= -->
+<div class="stage" id="sDlg">
+<div class="win" id="dlg" role="dialog" aria-labelledby="dlgTitle">
+  <div class="titlebar"><span id="dlgTitle">Imprimir</span><button class="xbtn" aria-label="Fechar">✕</button></div>
+  <div class="tabs" role="tablist" id="tabs">
+    <button class="tab" role="tab" id="t-geral" aria-controls="p-geral" aria-selected="true">Geral</button>
+    <button class="tab" role="tab" id="t-cor" aria-controls="p-cor" aria-selected="false" tabindex="-1">Cor</button>
+    <button class="tab" role="tab" id="t-composto" aria-controls="p-composto" aria-selected="false" tabindex="-1">Composto</button>
+    <button class="tab" role="tab" id="t-layout" aria-controls="p-layout" aria-selected="false" tabindex="-1">Layout</button>
+    <button class="tab" role="tab" id="t-pre" aria-controls="p-pre" aria-selected="false" tabindex="-1">Pré-impressão</button>
+    <button class="tab" role="tab" id="t-prob" aria-controls="p-prob" aria-selected="false" tabindex="-1"></button>
+  </div>
+
+  <div class="tabbody" role="tabpanel" id="p-geral" aria-labelledby="t-geral">
+    <fieldset><legend>Destino</legend>
+      <div class="row"><label class="lbl" for="fPrinter">Impressora:</label><select id="fPrinter" style="flex:1"><option>Epson L3250</option><option>Canon C7260</option><option>Microsoft Print to PDF</option></select><button class="btn">Preferências…</button></div>
+      <div class="row"><label class="lbl" for="fOrient">Orientação:</label><select id="fOrient" style="flex:1"><option>Usar a do documento (Retrato)</option><option>Retrato</option><option>Paisagem</option></select></div>
+      <div class="row"><span class="lbl">Status:</span><span>Pronta</span><span class="muted" style="margin-left:18px">Última usada</span></div>
+      <div class="row"><span class="lbl">Local:</span><span class="muted">USB001</span></div>
+      <div class="row"><label><input type="checkbox"> Imprimir em arquivo</label></div>
+    </fieldset>
+    <div class="two">
+      <fieldset><legend>Intervalo de impressão</legend>
+        <div class="row"><label><input type="radio" name="r" checked> Documento atual</label></div>
+        <div class="row"><label><input type="radio" name="r"> Página atual</label></div>
+        <div class="row"><label><input type="radio" name="r" id="rPages"> Páginas:</label><input type="text" value="1-3" style="width:80px" aria-label="Quais páginas"></div>
+        <div class="row"><select aria-label="Pares e ímpares"><option>Páginas pares e ímpares</option><option>Só pares</option><option>Só ímpares</option></select></div>
+      </fieldset>
+      <fieldset><legend>Cópias</legend>
+        <div class="row"><label class="lbl" for="fCopies">Nº de cópias:</label><input type="number" id="fCopies" min="1" max="999" value="1" style="width:64px"></div>
+        <div class="row"><label><input type="checkbox" checked> Agrupar</label></div>
+        <div class="hint" id="copiesHint"></div>
+      </fieldset>
+    </div>
+    <fieldset><legend>Estilo de impressão</legend>
+      <div class="row"><select style="flex:1" aria-label="Estilo de impressão"><option>Personalizado (não salvo)</option><option>Padrão</option><option>Cartão de visita 2×5</option><option>Etiquetas</option></select><button class="btn">Salvar como…</button></div>
+    </fieldset>
+  </div>
+
+  <div class="tabbody hidden" role="tabpanel" id="p-cor" aria-labelledby="t-cor">
+    <fieldset><legend>Cor</legend>
+      <div class="row"><label><input type="radio" name="c" checked> Imprimir colorido</label></div>
+      <div class="row"><label><input type="radio" name="c"> Imprimir em tons de cinza</label></div>
+      <div class="row"><label><input type="radio" name="c"> Imprimir separações</label></div>
+    </fieldset>
+    <fieldset><legend>Conversão</legend>
+      <div class="row"><label class="lbl" for="fOut">Saída como:</label><select id="fOut"><option>RGB</option><option>CMYK</option></select></div>
+      <div class="row"><label class="lbl" for="fProf">Perfil:</label><select id="fProf" style="flex:1"><option>Perfil do documento</option></select></div>
+    </fieldset>
+  </div>
+
+  <div class="tabbody hidden" role="tabpanel" id="p-composto" aria-labelledby="t-composto">
+    <fieldset><legend>Composto</legend>
+      <div class="row"><label><input type="checkbox"> Imprimir tudo em preto</label></div>
+      <div class="row"><label><input type="checkbox"> Sobreimprimir preto</label></div>
+    </fieldset>
+  </div>
+
+  <div class="tabbody hidden" role="tabpanel" id="p-layout" aria-labelledby="t-layout">
+    <fieldset id="fsPlace"><legend>Posição e tamanho da arte</legend>
+      <div class="row"><label><input type="radio" name="l" checked> Como no documento</label></div>
+      <div class="row"><label><input type="radio" name="l"> Ajustar à página</label></div>
+      <div class="hint" id="placeHint"></div>
+    </fieldset>
+    <fieldset><legend>Imposição (várias na folha)</legend>
+      <div class="row"><label class="lbl" for="dCols">Colunas:</label><input type="number" id="dCols" min="1" max="50" style="width:58px"><label for="dRows" style="margin-left:10px">Linhas:</label><input type="number" id="dRows" min="1" max="50" style="width:58px"><label for="dGap" style="margin-left:10px">Espaço:</label><input type="number" id="dGap" min="0" max="50" style="width:58px"> mm</div>
+      <div class="row"><label class="lbl" for="dFill">Páginas:</label><select id="dFill"><option value="perPage">Uma folha por página</option><option value="custom">Escolher por casa</option><option value="sequence">Em sequência</option></select></div>
+      <div class="row"><button class="btn" id="dEdit">Editar na Visualizar impressão…</button><span class="hint">É a mesma configuração da Visualizar impressão.</span></div>
+    </fieldset>
+  </div>
+
+  <div class="tabbody hidden" role="tabpanel" id="p-pre" aria-labelledby="t-pre">
+    <fieldset><legend>Marcas</legend>
+      <div class="row"><label><input type="checkbox" id="dMarks"> Marcas de corte</label><select aria-label="Tipo de marca"><option>Linha</option><option>Cantos</option></select><label for="dOff">Distância:</label><input type="number" id="dOff" value="2" style="width:52px"> mm</div>
+      <div class="row"><label><input type="checkbox"> Marcas de registro</label></div>
+      <div class="row"><label><input type="checkbox"> Barra de cores</label></div>
+      <div class="row"><label><input type="checkbox"> Informações da página</label></div>
+    </fieldset>
+    <fieldset><legend>Sangria</legend>
+      <div class="row"><label><input type="checkbox" checked> Imprimir sangria</label><input type="number" value="2" style="width:52px" aria-label="Sangria em mm"> mm</div>
+    </fieldset>
+  </div>
+
+  <div class="tabbody hidden" role="tabpanel" id="p-prob" aria-labelledby="t-prob">
+    <ul class="problist" id="probList"></ul>
+  </div>
+
+  <div class="summary" id="dSummary" role="status"></div>
+  <div class="foot">
+    <button class="btn" aria-label="Ajuda da impressão" title="Ajuda da impressão">?</button>
+    <button class="btn" id="openPv">Visualizar impressão</button>
+    <button class="btn" aria-label="Mostrar miniatura da folha" title="Mostrar miniatura da folha"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="8" height="11"/><path d="M11.5 5.5h3v8h-3"/></svg></button>
+    <span class="grow"></span>
+    <button class="btn primary" id="dPrint"></button>
+    <button class="btn">Cancelar</button>
+    <button class="btn">Aplicar</button>
+  </div>
+</div>
+</div>
+
+<!-- ================= 2. VISUALIZAR IMPRESSÃO ================= -->
+<div class="stage hidden" id="sPv">
+<div class="win" id="pv" role="dialog" aria-labelledby="pvTitle">
+  <div class="titlebar"><span id="pvTitle">Visualizar impressão – cartoes-equipe.vcf</span><button class="xbtn" aria-label="Fechar (Esc)" id="pvX">✕</button></div>
+  <div class="menubar"><span>Arquivo</span><span>Exibir</span><span>Configurações</span><span>Ajuda</span></div>
+  <div class="toolbar">
+    <label for="pStyle">Estilo:</label><select id="pStyle"><option>Personalizado (não salvo)</option><option>Padrão</option><option>Cartão de visita 2×5</option><option>Etiquetas</option></select>
+    <button class="btn">Salvar estilo</button>
+    <span class="sep"></span>
+    <label for="pZoom">Zoom:</label><select id="pZoom"><option>Página inteira</option><option>100%</option><option>200%</option></select>
+    <span class="sep"></span>
+    <button class="btn">Tela cheia</button>
+    <span class="grow"></span>
+    <button class="btn" id="pvClose">Fechar <kbd>Esc</kbd></button>
+  </div>
+  <div class="propbar" id="propbar"></div>
+  <div class="body">
+    <div class="toolbox" role="toolbar" aria-label="Ferramentas" aria-orientation="vertical">
+      <button class="tool" data-tool="sel" aria-label="Seleção (S)" title="Seleção — posição e tamanho (S)"><svg viewBox="0 0 24 24"><path d="M5 3l13 8-6 1.5L9 19z" fill="#222"/></svg><span class="k">S</span></button>
+      <button class="tool" data-tool="imp" aria-label="Imposição (I)" title="Imposição — quantas na folha e qual página (I)"><svg viewBox="0 0 24 24" fill="none" stroke="#222" stroke-width="1.6"><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/></svg><span class="k">I</span></button>
+      <button class="tool" data-tool="marc" aria-label="Marcas de corte (C)" title="Marcas de corte (C)"><svg viewBox="0 0 24 24" fill="none" stroke="#222" stroke-width="1.6"><path d="M7 1v5M1 7h5M17 1v5M23 7h-5M7 23v-5M1 17h5M17 23v-5M23 17h-5"/><rect x="7" y="7" width="10" height="10" stroke-dasharray="2 2"/></svg><span class="k">C</span></button>
+      <button class="tool" data-tool="zoom" aria-label="Zoom (Z)" title="Zoom (Z)"><svg viewBox="0 0 24 24" fill="none" stroke="#222" stroke-width="1.8"><circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/></svg><span class="k">Z</span></button>
+    </div>
+    <div class="canvasWrap">
+      <div class="banner hidden" id="banner" role="alert"></div>
+      <div class="canvas" id="canvas"><svg id="sheet" role="group" aria-label="Folha"></svg></div>
+    </div>
+  </div>
+  <div class="summary" id="pSummary" role="status"></div>
+  <div class="status">
+    <div class="sheets" id="sheets" aria-label="Folhas"></div>
+    <span>A4 Retrato · 210 × 297 mm</span>
+    <span>Documento: <b>3 páginas</b> de 90 × 50 mm</span>
+    <span class="grow"></span>
+    <span>Impressora: <b id="pPrinter">Epson L3250</b></span>
+    <button class="btn primary" id="pPrint"></button>
+  </div>
+</div>
+</div>
+<div id="toast" aria-live="polite"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SHEET = {w:210, h:297}, CARD = {w:90, h:50}, MARGIN = 5, S = 1.7, PAD = 44;
+const DOC = [
+  {name:'Ana Souza',   role:'Design',      tint:'#e6effb', ink:'#1f4f99'},
+  {name:'Bruno Lima',  role:'Impressão',   tint:'#fbeee2', ink:'#8a3f12'},
+  {name:'Carla Dias',  role:'Atendimento', tint:'#e4f3e8', ink:'#1f6a3c'},
+];
+const N_DOC = DOC.length;
+const st = {view:'dlg', tool:'imp', cols:2, rows:5, gx:0, gy:0, fill:'perPage', pages:[], sel:new Set(), anchor:0, focus:0,
+            sheet:0, marks:true, x:15, y:15, scale:100, copies:1, undo:[]};
+
+// ---------- cálculo ----------
+const slots = () => st.cols*st.rows;
+const imposed = () => slots() > 1;
+const maxFit = () => ({
+  cols: Math.max(1, Math.floor((SHEET.w - 2*MARGIN + st.gx) / (CARD.w + st.gx))),
+  rows: Math.max(1, Math.floor((SHEET.h - 2*MARGIN + st.gy) / (CARD.h + st.gy)))
+});
+const overflow = () => { const m = maxFit(); return (st.cols > m.cols || st.rows > m.rows) ? m : null; };
+function fitPages(){ const n = slots(); while (st.pages.length < n) st.pages.push(1); st.pages.length = n;
+  st.sel = new Set([...st.sel].filter(i => i < n)); if (st.focus >= n) st.focus = 0; }
+function sheetCount(){
+  if (!imposed() || st.fill==='perPage') return N_DOC;
+  if (st.fill==='sequence') return Math.ceil(N_DOC / slots());
+  return 1;
+}
+function pagesOn(k){
+  const n = slots();
+  if (!imposed()) return [k+1];
+  if (st.fill==='perPage') return Array(n).fill(k+1);
+  if (st.fill==='sequence') return Array.from({length:n}, (_,i) => { const p = k*n+i+1; return p <= N_DOC ? p : 0; });
+  return st.pages.slice();
+}
+function problems(){
+  const out = [], o = overflow();
+  if (o) out.push({kind:'err', block:true, text:`A grade ${st.cols} × ${st.rows} não cabe na folha A4: cabem no máximo ${o.cols} × ${o.rows}.`, fix:'max'});
+  if (imposed() && st.fill==='custom') st.pages.forEach((p,i) => { if (p > N_DOC) out.push({kind:'err', text:`A casa ${i+1} pede a página ${p}, mas o documento tem ${N_DOC} páginas.`, slot:i}); });
+  if (imposed() && st.fill==='sequence') { const empty = sheetCount()*slots() - N_DOC; if (empty > 0) out.push({kind:'wrn', text:`Em sequência: a última folha fica com ${empty} ${empty>1?'casas vazias':'casa vazia'}.`}); }
+  return out;
+}
+function describe(){
+  const n = slots();
+  if (!imposed()) return 'uma página por folha';
+  if (st.fill==='perPage') return `${n} por folha, uma folha para cada página`;
+  if (st.fill==='sequence') return `${n} por folha, páginas 1–${N_DOC} em sequência`;
+  const c = {}; st.pages.forEach(p => c[p] = (c[p]||0)+1);
+  return Object.keys(c).sort((a,b)=>a-b).map(p => `pág.${p} ×${c[p]}`).join(', ');
+}
+const plural = (n, a, b) => `${n} ${n===1?a:b}`;
+
+// ---------- desfazer ----------
+const snap = () => JSON.stringify({cols:st.cols, rows:st.rows, gx:st.gx, gy:st.gy, fill:st.fill, pages:st.pages});
+function change(fn){ const before = snap(); fn(); fitPages(); if (snap() !== before) { st.undo.push(before); if (st.undo.length > 100) st.undo.shift(); } renderAll(); }
+function undo(){ const s = st.undo.pop(); if (!s) return; Object.assign(st, JSON.parse(s)); fitPages(); renderAll(); toast('Desfeito'); }
+
+// ---------- entradas numéricas seguras ----------
+function intIn(v, lo, hi){ const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo; }
+
+// ---------- ações ----------
+function assign(page){
+  if (!imposed() || st.fill!=='custom' || !st.sel.size || page < 1 || page > N_DOC) return;
+  change(() => st.sel.forEach(i => st.pages[i] = page));
+  toast(`${plural(st.sel.size,'casa','casas')} com a página ${page}`);
+}
+function selectAll(){ st.sel = new Set(Array.from({length:slots()}, (_,i)=>i)); renderPreview(); }
+function doPrint(){
+  const p = problems();
+  if (p.some(x => x.block)) return;
+  const total = sheetCount()*st.copies, errs = p.filter(x => x.kind==='err').length;
+  toast(`Maquete: mandaria ${plural(total,'folha','folhas')} para ${$('fPrinter').value}${errs ? ` com ${plural(errs,'problema','problemas')}` : ''}.`);
+}
+let tt; function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(tt); tt = setTimeout(()=>el.classList.remove('on'), 2600); }
+
+// ---------- troca de tela ----------
+function show(v){
+  st.view = v;
+  $('sDlg').classList.toggle('hidden', v!=='dlg'); $('sPv').classList.toggle('hidden', v!=='pv');
+  $('bDlg').setAttribute('aria-pressed', v==='dlg'); $('bPv').setAttribute('aria-pressed', v==='pv');
+  renderAll();
+  if (v==='pv') focusSlot(st.focus);
+}
+$('bDlg').onclick = () => show('dlg'); $('bPv').onclick = () => show('pv');
+$('openPv').onclick = () => show('pv'); $('dEdit').onclick = () => { st.tool='imp'; show('pv'); };
+$('pvClose').onclick = $('pvX').onclick = () => show('dlg');
+
+// ---------- abas do diálogo ----------
+const tabs = [...document.querySelectorAll('.tab')];
+function selectTab(t, focus){
+  tabs.forEach(x => { const on = x===t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1;
+    $(x.getAttribute('aria-controls')).classList.toggle('hidden', !on); });
+  if (focus) t.focus();
+}
+tabs.forEach((t,i) => {
+  t.onclick = () => selectTab(t);
+  t.onkeydown = e => {
+    const d = e.key==='ArrowRight' ? 1 : e.key==='ArrowLeft' ? -1 : 0;
+    if (d) { e.preventDefault(); selectTab(tabs[(i+d+tabs.length)%tabs.length], true); }
+    if (e.key==='Home') { e.preventDefault(); selectTab(tabs[0], true); }
+    if (e.key==='End') { e.preventDefault(); selectTab(tabs[tabs.length-1], true); }
+  };
+});
+
+// ---------- campos do diálogo ligados ao mesmo estado ----------
+$('dCols').onchange = e => change(() => st.cols = intIn(e.target.value,1,50));
+$('dRows').onchange = e => change(() => st.rows = intIn(e.target.value,1,50));
+$('dGap').onchange  = e => change(() => st.gx = st.gy = intIn(e.target.value,0,50));
+$('dFill').onchange = e => change(() => st.fill = e.target.value);
+$('dMarks').onchange = e => { st.marks = e.target.checked; renderAll(); };
+$('fCopies').onchange = e => { st.copies = intIn(e.target.value,1,999); e.target.value = st.copies; renderAll(); };
+$('fPrinter').onchange = e => { $('pPrinter').textContent = e.target.value; renderAll(); };
+$('dPrint').onclick = $('pPrint').onclick = doPrint;
+
+const ICON_OK  = '<svg viewBox="0 0 16 16" fill="none" stroke="#1f6a3c" stroke-width="1.8"><path d="M3 8.5l3 3 7-7"/></svg>';
+const ICON_BAD = '<svg viewBox="0 0 16 16"><path d="M8 1.5l7 13H1z" fill="#b8411f"/><path d="M8 6v4M8 11.6v1" stroke="#fff" stroke-width="1.6"/></svg>';
+
+function renderSummary(el){
+  const p = problems(), errs = p.filter(x=>x.kind==='err');
+  const total = sheetCount()*st.copies;
+  el.classList.toggle('bad', errs.length > 0);
+  el.innerHTML = `${errs.length ? ICON_BAD : ICON_OK}<span><b>${plural(total,'folha','folhas')} A4</b> · ${$('fPrinter').value} · ${describe()} · marcas de corte: ${st.marks?'sim':'não'}${st.copies>1?` · ${st.copies} cópias de cada folha`:''}${errs.length ? ` · <b>${plural(errs.length,'problema','problemas')}</b>` : ''}</span>`;
+}
+function renderPrintBtn(b){
+  const p = problems(), block = p.some(x=>x.block), errs = p.filter(x=>x.kind==='err').length;
+  b.disabled = block; b.classList.toggle('warn', !block && errs>0);
+  b.innerHTML = block ? 'Não cabe na folha' : errs ? `Imprimir mesmo assim (${plural(errs,'problema','problemas')})` : 'Imprimir';
+  b.title = block ? 'Ajuste a imposição para caber na folha' : 'Ctrl+P';
+}
+function renderDialog(){
+  $('dCols').value = st.cols; $('dRows').value = st.rows; $('dGap').value = st.gx; $('dFill').value = st.fill; $('dMarks').checked = st.marks;
+  $('copiesHint').textContent = imposed() ? 'Com a imposição ligada, as cópias contam folhas.' : '';
+  $('placeHint').textContent = imposed() ? 'Com a imposição ligada, a posição e o tamanho vêm da grade.' : '';
+  $('fsPlace').disabled = imposed();
+  const p = problems(), errs = p.filter(x=>x.kind==='err').length, wrn = p.length - errs;
+  $('t-prob').innerHTML = p.length ? `<span class="warnico" aria-hidden="true">⚠</span> ${plural(p.length,'problema','problemas')}` : 'Sem problemas';
+  $('probList').innerHTML = p.length ? p.map((x,i) => `<li><span class="tag ${x.kind==='err'?'err':'wrn'}">${x.kind==='err'?'Erro':'Aviso'}</span><span style="flex:1">${x.text}</span>${
+      x.slot!==undefined ? `<button class="btn" data-go="${x.slot}">Ir para a casa ${x.slot+1}</button>` : x.fix==='max' ? `<button class="btn" data-max="1">Usar o máximo que cabe</button>` : ''}</li>`).join('')
+    : '<li>Nada a corrigir. Pode imprimir.</li>';
+  $('probList').querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const i = +b.dataset.go; st.tool='imp'; st.sel = new Set([i]); st.focus = i; st.anchor = i; show('pv'); });
+  $('probList').querySelectorAll('[data-max]').forEach(b => b.onclick = () => change(() => { const m = maxFit(); st.cols = m.cols; st.rows = m.rows; }));
+  renderSummary($('dSummary')); renderPrintBtn($('dPrint'));
+}
+
+// ---------- barra de propriedades ----------
+function propbar(){
+  const p = $('propbar'), m = maxFit();
+  if (st.tool === 'imp') {
+    const custom = st.fill==='custom' && imposed();
+    p.innerHTML = `
+      <div class="prow"><span class="gname">Grade</span>
+        <label for="iC">Colunas</label><input type="number" id="iC" min="1" max="50" value="${st.cols}">
+        <label for="iR">Linhas</label><input type="number" id="iR" min="1" max="50" value="${st.rows}">
+        <label for="iGx">Espaço H</label><input type="number" id="iGx" min="0" max="50" value="${st.gx}"> mm
+        <label for="iGy">Espaço V</label><input type="number" id="iGy" min="0" max="50" value="${st.gy}"> mm
+        <button class="btn" id="bMax">Máximo que cabe (${m.cols} × ${m.rows})</button>
+      </div>
+      <div class="prow"><span class="gname">Páginas</span>
+        <div class="seg" role="group" aria-label="Como as páginas entram">
+          <button data-fill="perPage" aria-pressed="${st.fill==='perPage'}" ${imposed()?'':'disabled'}>Uma folha por página</button>
+          <button data-fill="custom" aria-pressed="${st.fill==='custom'}" ${imposed()?'':'disabled'}>Escolher por casa</button>
+          <button data-fill="sequence" aria-pressed="${st.fill==='sequence'}" ${imposed()?'':'disabled'}>Em sequência</button>
+        </div>
+        ${custom ? `<span class="sep"></span>
+          <span>${st.sel.size ? `Pôr nas <b>${plural(st.sel.size,'casa','casas')}</b>:` : 'Selecione casas e escolha:'}</span>
+          <div class="seg" role="group" aria-label="Página para as casas selecionadas">${DOC.map((d,i)=>`<button class="pgbtn" data-pg="${i+1}" ${st.sel.size?'':'disabled'} title="Tecla ${i+1}"><span class="sw" style="background:${d.tint}"></span>${i+1} · ${d.name.split(' ')[0]}</button>`).join('')}</div>
+          <button class="btn" id="bAll" title="Ctrl+A">Selecionar todas</button>`
+        : `<span class="hint">${imposed() ? (st.fill==='perPage' ? `Cada folha sai toda com uma página: ${plural(sheetCount(),'folha','folhas')}. Para misturar páginas na folha, use “Escolher por casa”.` : 'As páginas entram em ordem; quando acabam as casas, começa outra folha.') : 'Com 1 × 1 a impressão é normal, uma página por folha.'}</span>`}
+        <span class="grow"></span>
+        <button class="btn" id="bUndo" ${st.undo.length?'':'disabled'} title="Ctrl+Z">Desfazer</button>
+      </div>`;
+    const num = (id, fn) => $(id).onchange = e => change(() => fn(e.target));
+    num('iC', t => st.cols = intIn(t.value,1,50)); num('iR', t => st.rows = intIn(t.value,1,50));
+    num('iGx', t => st.gx = intIn(t.value,0,50)); num('iGy', t => st.gy = intIn(t.value,0,50));
+    $('bMax').onclick = () => change(() => { const m = maxFit(); st.cols = m.cols; st.rows = m.rows; });
+    p.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => change(() => { st.fill = b.dataset.fill; st.sheet = 0; }));
+    p.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => assign(+b.dataset.pg));
+    if ($('bAll')) $('bAll').onclick = selectAll;
+    $('bUndo').onclick = undo;
+  } else if (st.tool === 'sel') {
+    const dis = imposed() ? 'disabled' : '';
+    p.innerHTML = `<div class="prow"><span class="gname">Seleção</span>
+      <label for="iX">X</label><input type="number" id="iX" value="${st.x.toFixed(1)}" ${dis}> mm
+      <label for="iY">Y</label><input type="number" id="iY" value="${st.y.toFixed(1)}" ${dis}> mm
+      <label>L <input type="number" value="${(CARD.w*st.scale/100).toFixed(1)}" disabled></label> mm
+      <label>A <input type="number" value="${(CARD.h*st.scale/100).toFixed(1)}" disabled></label> mm
+      <label for="iS">Escala</label><input type="number" id="iS" min="10" max="400" value="${st.scale}" ${dis}> %
+      <span class="hint">${imposed() ? 'Com a imposição ligada, a posição vem da grade. Para mover à mão, volte para 1 × 1 na ferramenta Imposição.' : 'Arraste a arte na folha, ou puxe o canto para mudar o tamanho.'}</span></div>`;
+    if (!imposed()) {
+      $('iX').onchange = e => { st.x = Math.min(SHEET.w, Math.max(-CARD.w, Number(e.target.value)||0)); renderAll(); };
+      $('iY').onchange = e => { st.y = Math.min(SHEET.h, Math.max(-CARD.h, Number(e.target.value)||0)); renderAll(); };
+      $('iS').onchange = e => { st.scale = intIn(e.target.value,10,400); renderAll(); };
+    }
+  } else if (st.tool === 'marc') {
+    p.innerHTML = `<div class="prow"><span class="gname">Marcas</span>
+      <label><input type="checkbox" id="iM" ${st.marks?'checked':''}> Marcas de corte</label>
+      <select aria-label="Tipo de marca"><option>Linha</option><option>Cantos</option></select>
+      <label>Distância <input type="number" value="2"></label> mm
+      <label><input type="checkbox"> Registro</label><label><input type="checkbox"> Barra de cores</label><label><input type="checkbox"> Informações da página</label></div>`;
+    $('iM').onchange = e => { st.marks = e.target.checked; renderAll(); };
+  } else {
+    p.innerHTML = `<div class="prow"><span class="gname">Zoom</span><button class="btn">Aproximar</button><button class="btn">Afastar</button><button class="btn">Página inteira</button><span class="hint">Clique na folha para aproximar.</span></div>`;
+  }
+}
+
+// ---------- folha ----------
+function cardArt(x, y, w, h, page, showNum){
+  if (page === 0) return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fafafa" stroke="#c4c4c4" stroke-dasharray="4 3"/><text x="${x+w/2}" y="${y+h/2+4}" font-size="11" text-anchor="middle" fill="#6b6b6b">vazia</text>`;
+  const d = DOC[page-1], bad = !d;
+  const fill = bad ? '#fbe1d9' : d.tint, ink = bad ? '#8a2c12' : d.ink;
+  let o = `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+  if (!bad) {
+    const u = w/90;
+    o += `<rect x="${x+7*u}" y="${y+8*u}" width="${12*u}" height="${12*u}" rx="${2*u}" fill="${ink}" opacity=".85"/>`
+      +  `<text x="${x+23*u}" y="${y+14*u}" font-size="${6.2*u}" font-weight="600" fill="${ink}">${d.name}</text>`
+      +  `<text x="${x+23*u}" y="${y+20*u}" font-size="${4.4*u}" fill="#333">${d.role}</text>`
+      +  `<line x1="${x+7*u}" y1="${y+34*u}" x2="${x+60*u}" y2="${y+34*u}" stroke="${ink}" stroke-width="${0.6*u}" opacity=".5"/>`
+      +  `<text x="${x+7*u}" y="${y+41*u}" font-size="${3.8*u}" fill="#333">(11) 0000-0000 · equipe@grafica.com</text>`;
+  } else {
+    o += `<text x="${x+w/2}" y="${y+16}" font-size="11" text-anchor="middle" fill="#8a2c12" font-weight="600">página não existe</text>`;
+  }
+  if (showNum) o += `<text x="${x+w/2}" y="${y+h/2+15}" font-size="42" font-weight="700" text-anchor="middle" fill="${ink}" stroke="#fff" stroke-width="5" paint-order="stroke" opacity=".92">${page}</text>`;
+  return o;
+}
+
+function renderPreview(){
+  propbar();
+  const svg = $('sheet'), W = SHEET.w*S, H = SHEET.h*S;
+  svg.setAttribute('width', W + 2*PAD); svg.setAttribute('height', H + 2*PAD);
+  st.sheet = Math.min(st.sheet, sheetCount()-1);
+  const imp = imposed(), custom = imp && st.fill==='custom' && st.tool==='imp', showNum = st.tool==='imp';
+  const pages = pagesOn(st.sheet);
+  const cw = imp ? CARD.w : CARD.w*st.scale/100, ch = imp ? CARD.h : CARD.h*st.scale/100;
+  const gw = st.cols*cw + (st.cols-1)*st.gx, gh = st.rows*ch + (st.rows-1)*st.gy;
+  const ox = imp ? (SHEET.w-gw)/2 : st.x, oy = imp ? (SHEET.h-gh)/2 : st.y;
+  const X = v => PAD + v*S, Y = v => PAD + v*S;
+
+  let o = `<defs><clipPath id="clipSheet"><rect x="${PAD}" y="${PAD}" width="${W}" height="${H}"/></clipPath></defs>`;
+  o += `<rect x="${PAD+3}" y="${PAD+4}" width="${W}" height="${H}" fill="rgba(0,0,0,.18)"/>`;
+  o += `<rect x="${PAD}" y="${PAD}" width="${W}" height="${H}" fill="#fff" stroke="#555"/>`;
+  o += `<rect x="${X(MARGIN)}" y="${Y(MARGIN)}" width="${(SHEET.w-2*MARGIN)*S}" height="${(SHEET.h-2*MARGIN)*S}" fill="none" stroke="#7d8a8a" stroke-dasharray="4 4"/>`;
+  o += `<g clip-path="url(#clipSheet)">`;
+  for (let r=0; r<st.rows; r++) for (let c=0; c<st.cols; c++) {
+    const i = r*st.cols+c, pg = pages[i], x = X(ox + c*(cw+st.gx)), y = Y(oy + r*(ch+st.gy)), w = cw*S, h = ch*S;
+    const bad = pg > N_DOC, sel = custom && st.sel.has(i);
+    const name = `Casa ${i+1}, ${pg===0?'vazia':`página ${pg}`}${bad?', erro: página não existe':''}${sel?', selecionada':''}`;
+    o += `<g class="slot" data-i="${i}" ${custom?`tabindex="${i===st.focus?0:-1}" role="button" aria-pressed="${sel}"`:''} aria-label="${name}">`
+      +  cardArt(x, y, w, h, pg, showNum)
+      +  (sel ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(47,111,202,.16)"/>` : '')
+      +  `<rect class="ring" x="${x+1}" y="${y+1}" width="${w-2}" height="${h-2}" fill="none" stroke="${bad?'#b8411f':sel?'#2f6fca':'#8796ab'}" stroke-width="${bad||sel?3:1}"/>`
+      +  (showNum && imp ? `<rect x="${x+3}" y="${y+h-17}" width="${46}" height="14" rx="2" fill="rgba(255,255,255,.88)"/><text x="${x+7}" y="${y+h-6}" font-size="11" fill="#333">Casa ${i+1}</text>` : '')
+      +  (bad ? `<path d="M${x+w-20} ${y+6}l8 14h-16z" fill="#b8411f"/><text x="${x+w-20}" y="${y+18}" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">!</text>` : '')
+      +  `</g>`;
+  }
+  o += `</g>`;
+  if (!imp && st.tool==='sel') {
+    o += `<rect x="${X(ox)}" y="${Y(oy)}" width="${cw*S}" height="${ch*S}" fill="none" stroke="#2f6fca" stroke-dasharray="5 3"/>`;
+    o += `<rect id="handle" x="${X(ox+cw)-7}" y="${Y(oy+ch)-7}" width="14" height="14" fill="#fff" stroke="#2f6fca" stroke-width="2" style="cursor:nwse-resize"/>`;
+  }
+  if (st.marks && !overflow()) {
+    const L = 5*S, off = 2*S, gx0 = X(ox), gy0 = Y(oy), gx1 = X(ox+gw), gy1 = Y(oy+gh), xs = new Set(), ys = new Set();
+    for (let c=0;c<st.cols;c++){ xs.add(ox+c*(cw+st.gx)); xs.add(ox+c*(cw+st.gx)+cw); }
+    for (let r=0;r<st.rows;r++){ ys.add(oy+r*(ch+st.gy)); ys.add(oy+r*(ch+st.gy)+ch); }
+    xs.forEach(v => { const x=X(v); o += `<line x1="${x}" y1="${gy0-off-L}" x2="${x}" y2="${gy0-off}" stroke="#000"/><line x1="${x}" y1="${gy1+off}" x2="${x}" y2="${gy1+off+L}" stroke="#000"/>`; });
+    ys.forEach(v => { const y=Y(v); o += `<line x1="${gx0-off-L}" y1="${y}" x2="${gx0-off}" y2="${y}" stroke="#000"/><line x1="${gx1+off}" y1="${y}" x2="${gx1+off+L}" y2="${y}" stroke="#000"/>`; });
+  }
+  if (custom && !overflow()) {
+    for (let c=0;c<st.cols;c++){ const x = X(ox + c*(cw+st.gx)) + cw*S/2;
+      o += `<g class="hdr" data-col="${c}" role="button" aria-label="Selecionar coluna ${c+1}"><rect x="${x-14}" y="${8}" width="28" height="20" rx="3" fill="#4a5260"/><text x="${x}" y="${22}" font-size="11" fill="#fff" text-anchor="middle">C${c+1}</text></g>`; }
+    for (let r=0;r<st.rows;r++){ const y = Y(oy + r*(ch+st.gy)) + ch*S/2;
+      o += `<g class="hdr" data-row="${r}" role="button" aria-label="Selecionar linha ${r+1}"><rect x="${6}" y="${y-10}" width="30" height="20" rx="3" fill="#4a5260"/><text x="${21}" y="${y+4}" font-size="11" fill="#fff" text-anchor="middle">L${r+1}</text></g>`; }
+  }
+  o += `<rect id="box" class="hidden" fill="rgba(47,111,202,.12)" stroke="#2f6fca" stroke-dasharray="4 3"/>`;
+  svg.innerHTML = o;
+
+  // aviso de não caber (fora da folha, não cobre as casas)
+  const ov = overflow(), ban = $('banner');
+  ban.classList.toggle('hidden', !ov);
+  if (ov) { ban.innerHTML = `${ICON_BAD.replace('#b8411f','#fff').replace('stroke="#fff"','stroke="#b8411f"')}<span>A grade ${st.cols} × ${st.rows} não cabe: nesta folha cabem no máximo ${ov.cols} × ${ov.rows}.</span><button class="btn" id="banFix">Usar ${ov.cols} × ${ov.rows}</button><button class="btn" id="banUndo" ${st.undo.length?'':'disabled'}>Desfazer</button>`;
+    $('banFix').onclick = () => change(() => { st.cols = ov.cols; st.rows = ov.rows; }); $('banUndo').onclick = undo; }
+
+  // abas de folha
+  const n = sheetCount();
+  $('sheets').innerHTML = `<button aria-label="Folha anterior" ${st.sheet?'':'disabled'} data-d="-1">‹</button>` +
+    Array.from({length:n}, (_,k)=>`<button data-k="${k}" aria-current="${k===st.sheet}">Folha ${k+1}</button>`).join('') +
+    `<button aria-label="Próxima folha" ${st.sheet<n-1?'':'disabled'} data-d="1">›</button>`;
+  $('sheets').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { st.sheet = +b.dataset.k; renderPreview(); });
+  $('sheets').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { st.sheet = Math.max(0, Math.min(n-1, st.sheet + +b.dataset.d)); renderPreview(); });
+
+  renderSummary($('pSummary')); renderPrintBtn($('pPrint'));
+  wireSheet(svg, custom);
+}
+
+// ---------- seleção de casas ----------
+function slotRect(i){ const g = $('sheet').querySelector(`.slot[data-i="${i}"] .ring`); return g && g.getBBox(); }
+function selectSlot(i, e){
+  if (e && e.shiftKey) {
+    const r0 = Math.min(Math.floor(st.anchor/st.cols), Math.floor(i/st.cols)), r1 = Math.max(Math.floor(st.anchor/st.cols), Math.floor(i/st.cols));
+    const c0 = Math.min(st.anchor%st.cols, i%st.cols), c1 = Math.max(st.anchor%st.cols, i%st.cols);
+    if (!(e.ctrlKey||e.metaKey)) st.sel.clear();
+    for (let r=r0;r<=r1;r++) for (let c=c0;c<=c1;c++) st.sel.add(r*st.cols+c);
+  } else if (e && (e.ctrlKey||e.metaKey)) { st.sel.has(i) ? st.sel.delete(i) : st.sel.add(i); st.anchor = i; }
+  else { st.sel = new Set([i]); st.anchor = i; }
+  st.focus = i;
+  renderPreview(); focusSlot(i);
+}
+function focusSlot(i){ const g = $('sheet').querySelector(`.slot[data-i="${i}"]`); if (g && g.hasAttribute('tabindex')) g.focus(); }
+
+function wireSheet(svg, custom){
+  svg.onmousedown = null; svg.onclick = null;
+  if (custom) {
+    svg.querySelectorAll('.slot').forEach(g => {
+      g.onclick = e => { e.stopPropagation(); selectSlot(+g.dataset.i, e); };
+      g.onkeydown = e => {
+        const i = +g.dataset.i, c = i % st.cols, r = Math.floor(i / st.cols);
+        const mv = {ArrowRight:[0,1], ArrowLeft:[0,-1], ArrowDown:[1,0], ArrowUp:[-1,0]}[e.key];
+        if (mv) { e.preventDefault(); const nr = Math.min(st.rows-1, Math.max(0, r+mv[0])), nc = Math.min(st.cols-1, Math.max(0, c+mv[1]));
+          const j = nr*st.cols+nc; if (e.shiftKey) selectSlot(j, {shiftKey:true}); else { st.focus = j; renderPreview(); focusSlot(j); } }
+        if (e.key===' ' || e.key==='Enter') { e.preventDefault(); selectSlot(i, e); }
+      };
+    });
+    svg.querySelectorAll('.hdr').forEach(h => h.onclick = e => {
+      e.stopPropagation();
+      const add = e.shiftKey||e.ctrlKey||e.metaKey; if (!add) st.sel.clear();
+      if (h.dataset.col !== undefined) for (let r=0;r<st.rows;r++) st.sel.add(r*st.cols + +h.dataset.col);
+      else for (let c=0;c<st.cols;c++) st.sel.add(+h.dataset.row*st.cols + c);
+      renderPreview();
+    });
+    // caixa de seleção arrastando no fundo
+    svg.onmousedown = e => {
+      if (e.target.closest('.slot') || e.target.closest('.hdr')) return;
+      const pt = ev => { const b = svg.getBoundingClientRect(); return {x: ev.clientX-b.left, y: ev.clientY-b.top}; };
+      const a = pt(e), box = $('box'); let moved = false;
+      const mm = ev => { const b = pt(ev); moved = true; box.classList.remove('hidden');
+        box.setAttribute('x', Math.min(a.x,b.x)); box.setAttribute('y', Math.min(a.y,b.y));
+        box.setAttribute('width', Math.abs(a.x-b.x)); box.setAttribute('height', Math.abs(a.y-b.y)); };
+      const mu = ev => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
+        const b = pt(ev), x0 = Math.min(a.x,b.x), x1 = Math.max(a.x,b.x), y0 = Math.min(a.y,b.y), y1 = Math.max(a.y,b.y);
+        if (!(ev.shiftKey||ev.ctrlKey)) st.sel.clear();
+        if (moved) for (let i=0;i<slots();i++){ const r = slotRect(i); if (r && r.x < x1 && r.x+r.width > x0 && r.y < y1 && r.y+r.height > y0) st.sel.add(i); }
+        renderPreview(); };
+      window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+    };
+  } else if (st.tool==='sel' && !imposed()) {
+    svg.onmousedown = e => {
+      const mode = e.target.id==='handle' ? 'size' : e.target.closest('.slot') ? 'move' : null; if (!mode) return;
+      const sx = e.clientX, sy = e.clientY, x0 = st.x, y0 = st.y, s0 = st.scale; e.preventDefault();
+      const mm = ev => { const dx = (ev.clientX-sx)/S, dy = (ev.clientY-sy)/S;
+        if (mode==='move') { st.x = x0+dx; st.y = y0+dy; } else st.scale = intIn(s0 + dx/CARD.w*100, 10, 400);
+        renderPreview(); };
+      const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); };
+      window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+    };
+  }
+}
+
+// ---------- ferramentas e atalhos ----------
+function setTool(t){ st.tool = t; renderAll(); }
+document.querySelectorAll('.tool').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+document.addEventListener('keydown', e => {
+  const typing = /INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase()==='p') { e.preventDefault(); doPrint(); return; }
+  if (st.view !== 'pv') return;
+  if (e.key==='Escape') { show('dlg'); return; }
+  if (typing) return;
+  if (ctrl && e.key.toLowerCase()==='z') { e.preventDefault(); undo(); return; }
+  if (ctrl && e.key.toLowerCase()==='a' && st.fill==='custom' && imposed()) { e.preventDefault(); selectAll(); return; }
+  if (ctrl) return;
+  if (/^[1-9]$/.test(e.key) && st.tool==='imp' && st.fill==='custom' && imposed()) { const pg = +e.key;
+    if (pg > N_DOC) toast(`O documento tem só ${N_DOC} páginas.`); else { assign(pg); focusSlot(st.focus); } return; }
+  const t = {s:'sel', i:'imp', c:'marc', z:'zoom'}[e.key.toLowerCase()];
+  if (t) setTool(t);
+  if (e.key==='PageDown') { st.sheet = Math.min(sheetCount()-1, st.sheet+1); renderPreview(); }
+  if (e.key==='PageUp') { st.sheet = Math.max(0, st.sheet-1); renderPreview(); }
+});
+
+function renderAll(){
+  fitPages();
+  document.querySelectorAll('.tool').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool===st.tool));
+  renderDialog(); renderPreview();
+}
+renderAll();
+</script>
+</body>
+</html>
