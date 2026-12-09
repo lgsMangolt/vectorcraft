@@ -26,6 +26,7 @@ fn page<'a>(d: &'a Document, marks: Option<&'a Node>) -> PrintPage<'a> {
         window: None,
         place: Affine::translate((36.0, 36.0)),
         area: d.artboards[0].rect,
+        imposed: false,
         cells: vec![],
         marks,
         negative: false,
@@ -83,4 +84,21 @@ fn separations_screens_flatness_negatives_and_tiles() {
     assert!(ps.contains("0 0 m\n100 0 l\n100 100 l\n0 100 l\n"), "{ps}");
     assert!(print(&[], &[], &job).is_err());
     assert!(print(&[PrintPage { size: (f64::NAN, 1.0), ..page(&d, None) }], &[0], &job).is_err());
+}
+
+#[test]
+fn imposed_sheets_draw_each_slot_and_none_without_art_slots() {
+    let d = doc();
+    let job = PrintJob::default();
+    let slots = |cells: Vec<(Affine, Rect)>| {
+        let p = PrintPage { imposed: true, cells, ..page(&d, None) };
+        text(&print(&[p], &[0], &job).unwrap())
+    };
+    let r = d.artboards[0].rect;
+    let two = slots(vec![(Affine::translate((36.0, 36.0)), r), (Affine::translate((36.0, 236.0)), r)]);
+    assert_eq!(two.matches("W\n").count(), 2, "a clip per slot: {two}");
+    // No art slots: nothing of the art, not even the plain page's placement.
+    let none = slots(vec![]);
+    assert_eq!(none.matches("W\n").count(), 0, "{none}");
+    assert!(none.len() < two.len());
 }

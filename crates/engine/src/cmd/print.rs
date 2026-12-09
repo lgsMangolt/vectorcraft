@@ -229,6 +229,7 @@ fn print(s: &mut Session, p: &Value) -> Result<Value> {
             window: sh.window,
             place: sh.place,
             area: sh.area,
+            imposed: sh.imposed,
             cells: sh.cell_places(),
             marks: sh.marks.as_ref(),
             negative: sh.negative,

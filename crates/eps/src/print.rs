@@ -26,8 +26,10 @@ pub struct PrintPage<'a> {
     pub place: Affine,
     /// The art drawn, in document space: what lies outside it is left out.
     pub area: Rect,
-    /// With imposition, each slot's art as `(place, area)` instead of [`Self::place`] and
-    /// [`Self::area`]; empty: those.
+    /// An imposed sheet: the art is [`Self::cells`] (none when every slot is empty), not
+    /// [`Self::place`] and [`Self::area`].
+    pub imposed: bool,
+    /// With imposition, each slot's art as `(place, area)`.
     pub cells: Vec<(Affine, Rect)>,
     /// Printer's marks, in drawing space.
     pub marks: Option<&'a Node>,
@@ -63,7 +65,7 @@ fn sheet(p: &PrintPage, job: &PrintJob) -> Result<(String, Vec<Page>), String> {
         return Err(format!("page size {w} × {h}"));
     }
     let single = [(p.place, r)];
-    let cells: &[(Affine, Rect)] = if p.cells.is_empty() { &single } else { &p.cells };
+    let cells: &[(Affine, Rect)] = if p.imposed { &p.cells } else { &single };
     if !finite(p.view) || cells.iter().any(|(place, _)| !finite(*place)) {
         return Err("a page's placement is not finite".into());
     }

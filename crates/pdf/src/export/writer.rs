@@ -45,8 +45,10 @@ pub(crate) struct Sheet<'a> {
     pub place: Affine,
     /// The art drawn, in document space (the bleed box): what lies outside it is left out.
     pub area: Rect,
-    /// With imposition, each slot's art as `(place, area)` instead of [`Self::place`] and
-    /// [`Self::area`]; empty: those.
+    /// An imposed sheet: the art is [`Self::cells`] (none when every slot is empty), not
+    /// [`Self::place`] and [`Self::area`].
+    pub imposed: bool,
+    /// With imposition, each slot's art as `(place, area)`.
     pub cells: &'a [(Affine, Rect)],
     /// Clip the art to [`Self::area`].
     pub clip: bool,
@@ -130,13 +132,13 @@ impl Writer {
             cover(&mut s, paper, 255, 1.0);
         }
         // A page whose art or marks would be placed beyond [`MAX_COORD`] is left blank.
-        let fits = writable(&s, sheet.view, Rect::ZERO) && (!sheet.cells.is_empty() || writable(&s, sheet.view * sheet.place, Rect::ZERO));
+        let fits = writable(&s, sheet.view, Rect::ZERO) && (sheet.imposed || writable(&s, sheet.view * sheet.place, Rect::ZERO));
         s.push_transform(&xf(sheet.view));
         let window = sheet.window.and_then(|r| to_path(&s, &r.to_path(0.1)));
         if let Some(clip) = &window {
             s.push_clip_path(clip, &krilla::paint::FillRule::NonZero);
         }
-        if sheet.cells.is_empty() {
+        if !sheet.imposed {
             art(&mut s, ex, sheet, (sheet.place, sheet.area), paper, Some(group));
         } else {
             // One page group around every slot, over the drawing space the page shows.

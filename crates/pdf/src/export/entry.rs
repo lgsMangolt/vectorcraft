@@ -103,6 +103,7 @@ fn export_with_report_inner(doc: &Document, opts: &PdfOptions, left_out: &mut Ha
             window: None,
             place: Affine::IDENTITY,
             area: r,
+            imposed: false,
             cells: &[],
             // Art reaches as far as the bleed: the marks lie outside it.
             clip: m != r,

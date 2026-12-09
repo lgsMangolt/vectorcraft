@@ -346,3 +346,17 @@ fn the_plan_has_a_cell_per_slot_for_the_writers() {
     let plan = plan(&d, &PrintOptions { settings: settings(serde_json::from_str(A4_GRID).unwrap()), ..Default::default() }).unwrap();
     assert_eq!(plan.sheets[0].cells.len(), 10);
 }
+
+#[test]
+fn an_imposed_sheet_with_no_art_slots_prints_marks_only() {
+    // Every slot asks for page 2, which doesn't exist; the card's art touches the origin.
+    let s = json!({"media": "a4", "autoRotate": false, "imposition": {"columns": 2, "rows": 5, "fill": "custom", "pages": vec![2; 10]}});
+    let r = job(&cards(1), s);
+    assert_eq!(r.pages, 1);
+    let p = &pages(&r.bytes)[0];
+    assert!(p.1.iter().all(|(_, paint)| paint.is_registration()), "no art: {:?}", p.1);
+    let back = import(&r.bytes).unwrap();
+    let mut marks = 0;
+    back.walk(|n| marks += usize::from(n.appearance.stroke().is_some_and(|s| s.paint.is_registration())));
+    assert_eq!(marks, 3 * 2 + 6 * 2, "the grid's cut marks still print");
+}

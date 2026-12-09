@@ -390,8 +390,10 @@ pub struct PlannedSheet {
     pub place: Affine,
     /// The art drawn, in document space (the bleed box): what lies outside it is left out.
     pub area: Rect,
-    /// With imposition, the slots that print art (empty without imposition: [`Self::place`] and
-    /// [`Self::area`]).
+    /// An imposed sheet: its art is [`Self::cells`], not [`Self::place`] and [`Self::area`].
+    pub imposed: bool,
+    /// With imposition, the slots that print art (none when every slot is empty: the sheet
+    /// prints its marks only).
     pub cells: Vec<PlannedCell>,
     /// Printer's marks, in drawing space (separated for the sheet's ink).
     pub marks: Option<Node>,
@@ -428,6 +430,7 @@ impl PlannedSheet {
             window: self.window,
             place: self.place,
             area: self.area,
+            imposed: self.imposed,
             cells,
             clip: true,
             marks: self.marks.as_ref(),
@@ -483,6 +486,7 @@ pub fn plan<'a>(doc: &'a Document, opts: &PrintOptions) -> Result<PrintPlan<'a>,
                 window: l.window,
                 place: l.place,
                 area: l.area,
+                imposed: !l.cells.is_empty(),
                 cells: l.cells.iter().filter(|c| c.artboard.is_some()).map(|c| PlannedCell { place: c.place, area: c.area }).collect(),
                 marks: art,
                 negative: set.output.image == PrintImage::Negative,
