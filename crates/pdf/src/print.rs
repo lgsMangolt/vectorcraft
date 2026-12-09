@@ -103,10 +103,12 @@ pub struct PageSummary {
     /// Horizontal and vertical scale in percent.
     pub scale: [f64; 2],
     /// Document space → the page (pt, y down from its top-left corner): where the art lands,
-    /// turned and mirrored as it prints.
+    /// turned and mirrored as it prints. With imposition, the first art slot's ([`Self::cells`]
+    /// has every slot's).
     pub transform: [f64; 6],
     /// The part of the document this page prints (`[x0, y0, x1, y1]`, document space): the
-    /// artboard with its bleed, or what of it a tile shows.
+    /// artboard with its bleed, or what of it a tile shows. With imposition, the first art
+    /// slot's ([`Self::cells`] has every slot's).
     pub area: [f64; 4],
     /// The artboard (trim box) on the page, `[x0, y0, x1, y1]`: with imposition, the whole grid.
     pub trim: [f64; 4],
@@ -277,6 +279,18 @@ impl<'a> Job<'a> {
         let sheets: Vec<(usize, Option<usize>)> = (0..layouts.len()).flat_map(|l| printed.iter().map(move |i| (l, *i))).collect();
         if sheets.len().saturating_mul(set.copies as usize) > MAX_PAGES {
             return Err(PdfError::BadSetting(format!("the job would print more than {MAX_PAGES} pages")));
+        }
+        // Each slot draws the art again (copies and plates too): bound the work before any of it.
+        let draws = sheets
+            .iter()
+            .filter_map(|(l, _)| layouts.get(*l))
+            .map(|l| if l.cells.is_empty() { 1 } else { l.cells.iter().filter(|c| c.artboard.is_some()).count() })
+            .fold(0usize, usize::saturating_add)
+            .saturating_mul(set.copies.max(1) as usize);
+        if draws > MAX_ART_DRAWS {
+            return Err(PdfError::BadSetting(format!(
+                "the job would draw the art {draws} times, at most {MAX_ART_DRAWS}: print fewer copies or use fewer slots"
+            )));
         }
         if separations && doc.color_mode == ColorMode::Rgb {
             warnings.push("the document is RGB: separations convert its colours to CMYK with the colour settings".into());
@@ -544,11 +558,16 @@ fn print_inner(doc: &Document, opts: &PrintOptions, left_out: &mut HashSet<Strin
         ex.overprint = !separations && pdf.advanced.overprint == Overprint::Preserve;
         ex.left_out = left_out.clone();
     }
-    for &i in &plan.order {
+    let total = plan.order.len() as u64;
+    for (n, &i) in plan.order.iter().enumerate() {
+        // Stop between pages when cancelled; the page being written, for a client that asked.
+        vectorcraft_doc::cancel::check().map_err(|_| PdfError::Cancelled)?;
+        vectorcraft_doc::cancel::progress(n as u64 + 1, total, &format!("Printing page {} of {total}", n + 1));
         let Some(s) = plan.sheets.get(i) else { continue };
         let Some(ex) = exporters.get_mut(s.plate.unwrap_or(0)) else { continue };
         w.page(ex, &s.sheet(&s.cell_places()))?;
     }
+    vectorcraft_doc::cancel::check().map_err(|_| PdfError::Cancelled)?;
     let overprinted = exporters.iter().any(|ex| ex.overprinted);
     let invisible = exporters.iter().any(|ex| ex.invisible);
     for ex in exporters {

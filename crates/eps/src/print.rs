@@ -138,7 +138,12 @@ pub fn print(pages: &[PrintPage], order: &[usize], job: &PrintJob) -> Result<Eps
     let mut drawn = Vec::with_capacity(pages.len());
     let mut custom: Vec<(String, [f32; 4])> = vec![];
     let mut warnings: Vec<String> = vec![];
-    for p in pages {
+    let total = pages.len() as u64;
+    for (n, p) in pages.iter().enumerate() {
+        // Stop between sheets when cancelled (`"cancelled"`); the sheet being drawn, for a client
+        // that asked. Copies repeat a drawn sheet: they cost no drawing.
+        vectorcraft_doc::cancel::check().map_err(|e| e.to_string())?;
+        vectorcraft_doc::cancel::progress(n as u64 + 1, total, &format!("Printing sheet {} of {total}", n + 1));
         let (s, found) = sheet(p, job)?;
         for page in found {
             for c in page.custom {

@@ -389,8 +389,31 @@ fn current_sheet<'a>(d: &Dialog, pv: &'a Value) -> Option<(usize, usize, &'a Val
     Some((i, sheets.len(), sheets.get(i)?))
 }
 
+/// A sheet with imposition: the preview draws only its first art slot, and dragging can't move
+/// it (imposition ignores the placement). A stop-gap until the large print preview.
+fn imposed(sheet: &Value) -> bool {
+    sheet["cells"].as_array().is_some_and(|c| !c.is_empty())
+}
+
+/// Can dragging the preview of `sheet` move the placement? Not on an imposed sheet.
+pub(super) fn draggable(sheet: &Value) -> bool {
+    !imposed(sheet)
+}
+
+/// The Summary's line for an imposed job (`None` without imposition): the grid, the sheets, and
+/// that the preview shows only the first slot.
+pub(super) fn imposition_note(pv: &Value) -> Option<String> {
+    let i = pv.get("imposition").filter(|i| i.is_object())?;
+    let n = |k: &str| i[k].as_u64().unwrap_or(0).to_string();
+    Some(crate::i18n::fmt(
+        tl!("Imposition {columns} × {rows}, {sheets} sheets: the preview shows slot 1 only"),
+        &[("columns", &n("columns")), ("rows", &n("rows")), ("sheets", &n("sheets"))],
+    ))
+}
+
 /// The preview: the page with its imageable area (dashed) and the art as it prints; ◀ ▶ step
-/// through the pages; dragging the art moves the placement (not when tiling).
+/// through the pages; dragging the art moves the placement (not when tiling, nor with
+/// imposition, whose sheets show only the first slot).
 fn page_preview(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>) {
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(PREVIEW, egui::Sense::drag());
@@ -421,7 +444,7 @@ fn page_preview(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, pv:
     let tiling = choice::<PrintScaling>(d, "scaling").is_some_and(PrintScaling::tiles);
     let drag_id = egui::Id::unique("print-preview-drag");
     let mut offset = ui.ctx().data(|m| m.get_temp::<egui::Vec2>(drag_id)).unwrap_or_default();
-    if !tiling && resp.dragged() {
+    if !tiling && draggable(sheet) && resp.dragged() {
         offset += resp.drag_delta();
         ui.ctx().data_mut(|m| m.insert_temp(drag_id, offset));
     }
@@ -846,6 +869,9 @@ fn summary(ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>, has_do
                 ))
                 .color(t.text),
             );
+            if let Some(line) = imposition_note(v) {
+                ui.label(egui::RichText::new(line).color(t.text));
+            }
         }
         // A preset edited without a document has no pages to count.
         Err(_) if !has_doc => {}

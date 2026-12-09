@@ -32,7 +32,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print Preview",
             [],
             None,
-            "{preset?: name (as print.setup's: its settings instead of the document's), settings?: {…settings of print.setup} (over the document's or the preset's)} → {pages (copies included), sheets: [{artboard (0-based; null with artboards ignored), tile? (1-based), ink? (separations), width, height (pt, the page), orientation, scale: [width %, height %], transform: [a, b, c, d, e, f] (document space → the page, pt, y down), area: [x0, y0, x1, y1] (the document region the page prints), trim: [x0, y0, x1, y1] (the artboard on the page; with imposition, the whole grid), cells?: [{slot (1-based, across then down), page (1-based; null: empty), missing (asks for a page that doesn't print), transform, area, trim}] (imposition: the slots; transform is meaningless for an empty one)}] (one copy, in order), tiles: [{artboard, columns, rows, printed: [1-based tiles], tiles: [[x0, y0, x1, y1]…] (document space)}], inks: [{name, spot, print, frequency, angle}] (separations), imposition?: {columns, rows, most: [columns, rows] (the most that fit the paper), sheets, emptySlots, missing: [slots]}, warnings (art larger than the imageable area, type that prints in the fallback font, type that doesn't fit its frame, options not applied yet…), settings} without printing",
+            "{preset?: name (as print.setup's: its settings instead of the document's), settings?: {…settings of print.setup} (over the document's or the preset's)} → {pages (copies included), sheets: [{artboard (0-based; null with artboards ignored), tile? (1-based), ink? (separations), width, height (pt, the page), orientation, scale: [width %, height %], transform: [a, b, c, d, e, f] (document space → the page, pt, y down; with imposition, the first art slot's), area: [x0, y0, x1, y1] (the document region the page prints; with imposition, the first art slot's), trim: [x0, y0, x1, y1] (the artboard on the page; with imposition, the whole grid), cells?: [{slot (1-based, across then down), page (1-based; null: empty), missing (asks for a page that doesn't print), transform, area, trim}] (imposition: the slots; transform is meaningless for an empty one)}] (one copy, in order), tiles: [{artboard, columns, rows, printed: [1-based tiles], tiles: [[x0, y0, x1, y1]…] (document space)}], inks: [{name, spot, print, frequency, angle}] (separations), imposition?: {columns, rows, most: [columns, rows] (the most that fit the paper), sheets, emptySlots, missing: [slots]}, warnings (art larger than the imageable area, type that prints in the fallback font, type that doesn't fit its frame, options not applied yet…), settings} without printing",
             has_doc,
             preview
         ),
@@ -264,7 +264,8 @@ fn print(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .collect();
     let job = PrintJob { level, title: plan.title.clone(), created: plan.created, flatness };
-    let out = vectorcraft_eps::print(&pages, &plan.order, &job).map_err(|e| bad(PRINT, e))?;
+    let out = vectorcraft_eps::print(&pages, &plan.order, &job)
+        .map_err(|e| if vectorcraft_doc::cancel::is_cancelled() { EngineError::Cancelled } else { bad(PRINT, e) })?;
     for w in plan.warnings.iter().chain(&out.warnings) {
         if !warnings.contains(w) {
             warnings.push(w.clone());

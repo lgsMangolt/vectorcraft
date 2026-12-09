@@ -266,3 +266,20 @@ fn the_control_channel_fills_and_confirms_the_dialog() {
     assert_eq!(app.session.active().unwrap().doc.print_setup.as_ref().unwrap()["copies"], 5);
     assert_eq!(jobs.borrow().len(), 1);
 }
+
+#[test]
+fn an_imposed_preview_says_it_shows_slot_one_and_cannot_be_dragged() {
+    let (mut app, _) = app();
+    let plain = app.session.execute("print.preview", &json!({})).unwrap();
+    assert_eq!(super::print::imposition_note(&plain), None);
+    assert!(super::print::draggable(&plain["sheets"][0]));
+    let imposed = app.session.execute("print.preview", &json!({"settings": {"imposition": {"columns": 2, "rows": 2}}})).unwrap();
+    assert_eq!(super::print::imposition_note(&imposed).as_deref(), Some("Imposition 2 × 2, 3 sheets: the preview shows slot 1 only"));
+    assert!(!super::print::draggable(&imposed["sheets"][0]), "dragging would edit the placement, which imposition ignores");
+    // The Summary and the preview draw with it.
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "imposition", json!({"columns": 2, "rows": 2}));
+    set(&mut app, "__section", json!("Summary"));
+    frame(&mut app);
+    assert!(app.ui.dialog.is_some());
+}

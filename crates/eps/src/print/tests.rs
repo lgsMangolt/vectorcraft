@@ -102,3 +102,47 @@ fn imposed_sheets_draw_each_slot_and_none_without_art_slots() {
     assert_eq!(none.matches("W\n").count(), 0, "{none}");
     assert!(none.len() < two.len());
 }
+
+#[test]
+fn printing_stops_when_cancelled() {
+    let d = doc();
+    let token = vectorcraft_doc::cancel::CancelToken::new();
+    token.cancel();
+    let r = vectorcraft_doc::cancel::scope(&token, None, || print(&[page(&d, None)], &[0], &PrintJob::default()));
+    assert_eq!(r.err().as_deref(), Some("cancelled"));
+}
+
+/// The PostScript of `d` printed with the print settings `v` (JSON), at a fixed time.
+fn printed(d: &Document, v: serde_json::Value) -> Vec<u8> {
+    let settings = serde_json::from_value(v).unwrap();
+    let opts = vectorcraft_pdf::PrintOptions { settings, created: Some(1_791_200_000), postscript: true, ..Default::default() };
+    let plan = vectorcraft_pdf::plan(d, &opts).unwrap();
+    let pages: Vec<PrintPage> = plan
+        .sheets
+        .iter()
+        .map(|sh| PrintPage {
+            doc: &plan.doc,
+            size: sh.size,
+            view: sh.view,
+            window: sh.window,
+            place: sh.place,
+            area: sh.area,
+            imposed: sh.imposed,
+            cells: sh.cell_places(),
+            marks: sh.marks.as_ref(),
+            negative: sh.negative,
+            ink: None,
+        })
+        .collect();
+    let job = PrintJob { title: plan.title.clone(), created: plan.created, ..Default::default() };
+    print(&pages, &plan.order, &job).unwrap().bytes
+}
+
+#[test]
+fn a_one_by_one_grid_prints_the_same_postscript_as_no_imposition() {
+    let d = doc();
+    let marks = serde_json::json!({"marks": {"trim": true, "pageInfo": true}, "copies": 2});
+    let mut with = marks.clone();
+    with["imposition"] = serde_json::json!({"columns": 1, "rows": 1});
+    assert_eq!(printed(&d, with), printed(&d, marks));
+}

@@ -74,10 +74,21 @@ Without it, or at 1 × 1, nothing changes; old settings load as before.
   `custom` (one sheet, each slot its own page from `pages`, 1-based, across then down; a slot
   that asks for a page that doesn't print is flagged as missing) and `sequence` (the pages in
   order across the slots and sheets; the last sheet may have empty slots).
-- Limits: 1-50 columns and rows, 500 slots at most, gaps 0-141.7 pt, `pages` no longer than
-  the slots. Every input is checked; nothing panics on junk.
-- The grid stays inside a 5 mm area on the paper. A grid that doesn't fit is an error that
-  says how many fit ("at most C × R fit").
+- Limits: 1-50 columns and rows, 500 slots at most, gaps 0-141.7 pt, `pages` at most 500
+  items, each 1-9999. Anything outside these is refused with a setting error; every input is
+  checked and nothing panics on junk.
+- Work limit: a job may draw the art at most 100000 times (the art slots of every sheet it
+  prints, copies and separation plates included). A larger job is refused before anything is
+  drawn, by `print.preview` as well as `file.print`, with a message that gives the count and
+  suggests fewer copies or fewer slots. Printing can be cancelled between pages (PDF) and
+  between sheets (PostScript), and reports its progress page by page.
+- The grid stays at least 5 mm (or the margin, if larger) in from the paper's edges. A grid
+  that doesn't fit is an error that says how many fit ("at most C × R fit").
+- The slot is the size of the first artboard the grid prints; artboards of another size are
+  centred in their slots and cut to them, with a warning naming the artboard.
+- Scaling and placement don't apply with imposition (the grid sets the size and place); a
+  warning says so.
+- `artboards: ignore` is refused with imposition (it needs artboards to put in the slots).
 - Bleed is cut between neighbouring slots: each slot prints only the bleed its free edges
   allow, so it never draws into the next card.
 - Cut marks (`cutMarks`) are drawn for the grid: lines on its cut lines. The Japanese mark

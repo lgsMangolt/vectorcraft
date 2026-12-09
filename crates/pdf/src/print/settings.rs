@@ -642,6 +642,9 @@ pub const IMPOSITION_INSET: f64 = 14.173_228;
 
 /// Most copies of a job.
 pub const MAX_COPIES: u32 = 999;
+/// Most times a job may draw the art: the art slots of every sheet it prints (one for a sheet
+/// without imposition), copies and separation plates included.
+pub const MAX_ART_DRAWS: usize = 100_000;
 
 impl PrintSettings {
     /// Refuse values out of range (ranges and tile overlap are checked against the document when

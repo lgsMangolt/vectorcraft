@@ -360,3 +360,89 @@ fn an_imposed_sheet_with_no_art_slots_prints_marks_only() {
     back.walk(|n| marks += usize::from(n.appearance.stroke().is_some_and(|s| s.paint.is_registration())));
     assert_eq!(marks, 3 * 2 + 6 * 2, "the grid's cut marks still print");
 }
+
+/// A 10 × 10 pt artboard with a square on it, and a 50 × 10 grid of it (500 slots) on letter
+/// paper with `copies` copies.
+fn tiny_grid(copies: u32) -> (Document, PrintSettings) {
+    let d = doc(10.0, 10.0, &[(Rect::new(0.0, 0.0, 10.0, 10.0), rgb(1.0, 0.0, 0.0))]);
+    let s = settings(json!({"copies": copies, "imposition": {"columns": 50, "rows": 10, "cutMarks": false}}));
+    (d, s)
+}
+
+#[test]
+fn too_much_art_per_job_is_refused_before_anything_prints() {
+    // 201 sheets × 500 slots: few pages, but the art is drawn 100500 times.
+    let (d, s) = tiny_grid(201);
+    let want = "the job would draw the art 100500 times, at most 100000: print fewer copies or use fewer slots";
+    assert!(matches!(preview(&d, &s), Err(PdfError::BadSetting(m)) if m == want), "{:?}", preview(&d, &s));
+    let opts = PrintOptions { settings: s, ..Default::default() };
+    assert!(matches!(plan(&d, &opts), Err(PdfError::BadSetting(m)) if m == want));
+    assert!(matches!(print(&d, &opts), Err(PdfError::BadSetting(m)) if m == want));
+    // Exactly the limit is fine.
+    let (d, s) = tiny_grid(200);
+    assert_eq!(preview(&d, &s).unwrap().pages, 200);
+}
+
+#[test]
+fn separation_plates_count_towards_the_art_drawn() {
+    // 50 sheets × 4 plates × 500 slots = 100000; one more copy is too many.
+    let (d, mut s) = tiny_grid(50);
+    s.output.mode = OutputMode::Separations;
+    assert!(preview(&d, &s).is_ok());
+    s.copies = 51;
+    assert!(matches!(preview(&d, &s), Err(PdfError::BadSetting(m)) if m.contains("102000 times")));
+}
+
+#[test]
+fn printing_stops_when_cancelled_and_reports_each_page() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use vectorcraft_doc::cancel::{CancelToken, ProgressSink, scope};
+    let s = json!({"media": "a4", "autoRotate": false, "imposition": {"columns": 2, "rows": 5}});
+    let opts = PrintOptions { settings: settings(s), ..Default::default() };
+    let d = cards(3);
+    let seen = Rc::new(RefCell::new(vec![]));
+    let sink: ProgressSink = {
+        let seen = seen.clone();
+        Rc::new(move |done, total, what: &str| seen.borrow_mut().push((done, total, what.to_string())))
+    };
+    scope(&CancelToken::new(), Some(sink), || print(&d, &opts)).unwrap();
+    let pages: Vec<_> = seen.borrow().iter().filter(|(_, _, w)| w.starts_with("Printing page")).cloned().collect();
+    assert_eq!(pages, (1..=3).map(|k| (k, 3, format!("Printing page {k} of 3"))).collect::<Vec<_>>());
+    let token = CancelToken::new();
+    token.cancel();
+    assert!(matches!(scope(&token, None, || print(&d, &opts)), Err(PdfError::Cancelled)));
+}
+
+#[test]
+fn a_grid_that_only_fits_landscape_prints_landscape_with_auto_rotate() {
+    // Three cards across don't fit portrait A4 but do fit landscape (no cut marks).
+    let s = json!({"media": "a4", "imposition": {"columns": 3, "rows": 2, "cutMarks": false}});
+    assert!(settings(s.clone()).auto_rotate, "auto-rotate is the default");
+    let pv = preview(&cards(1), &settings(s.clone())).unwrap();
+    assert_eq!(pv.sheets[0].orientation, Orientation::Landscape);
+    assert!(pv.sheets[0].width > pv.sheets[0].height);
+    let r = job(&cards(1), s);
+    let (size, paths) = &pages(&r.bytes)[0];
+    assert!(size.0 > size.1, "printed landscape: {size:?}");
+    assert_eq!(paths.iter().filter(|(_, paint)| rgb8(paint) == CARD_COLORS[0]).count(), 6, "six cards");
+}
+
+#[test]
+fn most_that_fits_with_auto_rotate_takes_the_orientation_that_fits_more() {
+    // A 400 × 100 pt slot: portrait A4 takes 1 × 8, landscape 2 × 5.
+    let d = doc(400.0, 100.0, &[(Rect::new(0.0, 0.0, 400.0, 100.0), rgb(1.0, 0.0, 0.0))]);
+    let s = settings(json!({"media": "a4", "imposition": {"cutMarks": false}}));
+    assert_eq!(most_that_fits(&d, &s).unwrap(), (2, 5, Orientation::Landscape));
+    let s = settings(json!({"media": "a4", "autoRotate": false, "imposition": {"cutMarks": false}}));
+    assert_eq!(most_that_fits(&d, &s).unwrap(), (1, 8, Orientation::Portrait));
+}
+
+#[test]
+fn a_one_by_one_grid_prints_the_same_bytes_as_no_imposition() {
+    for extra in [json!({}), json!({"marks": {"trim": true, "pageInfo": true}, "copies": 2})] {
+        let mut with = extra.clone();
+        with["imposition"] = json!({"columns": 1, "rows": 1});
+        assert_eq!(job(&cards(2), with).bytes, job(&cards(2), extra.clone()).bytes, "{extra}");
+    }
+}
