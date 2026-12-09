@@ -63,6 +63,36 @@ fill rather than where Word broke them. Save asks for a name, because writing Wo
 implemented. Like CDR, `.docx` is kept out of OS file associations, so Word remains
 the default handler.
 
+## Imposition in the print engine (2026-12-08)
+
+`print.setup`, `print.preview` and `file.print` (PDF and PostScript) take a new
+`imposition` object in the print settings: `{columns, rows, gapX, gapY, pages, fill,
+cutMarks}`. It lays several copies of the artboards out on one sheet (business cards, labels).
+Without it, or at 1 × 1, nothing changes; old settings load as before.
+
+- Fill modes: `perPage` (the default: one sheet per page, the grid filled with that page),
+  `custom` (one sheet, each slot its own page from `pages`, 1-based, across then down; a slot
+  that asks for a page that doesn't print is flagged as missing) and `sequence` (the pages in
+  order across the slots and sheets; the last sheet may have empty slots).
+- Limits: 1-50 columns and rows, 500 slots at most, gaps 0-141.7 pt, `pages` no longer than
+  the slots. Every input is checked; nothing panics on junk.
+- The grid stays inside a 5 mm area on the paper. A grid that doesn't fit is an error that
+  says how many fit ("at most C × R fit").
+- Bleed is cut between neighbouring slots: each slot prints only the bleed its free edges
+  allow, so it never draws into the next card.
+- Cut marks (`cutMarks`) are drawn for the grid: lines on its cut lines. The Japanese mark
+  style also gets the simple line.
+- Page information reads `sheet n of N` on an imposed job.
+- `copies` repeats each imposed sheet.
+- `print.preview` lists `sheets[].cells` (slot, page, missing, transform, area, trim) and
+  `imposition: {columns, rows, most, sheets, emptySlots, missing}`.
+- `print.imposition.most` ("Imposition: Most That Fits") answers `{columns, rows,
+  orientation}`: the most that fit the paper, for the grid's gaps and marks.
+- Known: an imposed sheet whose slots are all empty prints only its marks; on even grids the
+  registration target's crosshair lies along the middle cut line (cosmetic).
+- The screen for this comes later, in PRINT.2 (the large print preview) and PRINT.3 (the Print
+  window with tabs); for now it is driven through the commands.
+
 ## Fork identity and native control (local setup, 2026-11-05)
 
 The desktop and Start menu shortcut named **Fork** uses a separate original generated

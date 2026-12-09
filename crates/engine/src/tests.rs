@@ -126,6 +126,7 @@ mod prefs;
 mod previewbounds;
 mod print;
 mod printadvanced;
+mod printimpose;
 mod printpresets;
 mod printpreview;
 mod printps;

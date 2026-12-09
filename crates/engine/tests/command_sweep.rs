@@ -224,6 +224,11 @@ fn every_command_with_junk_params() {
 fn structured_junk() {
     let cases: Vec<(&str, Value)> = vec![
         ("select.set", json!({"ids": [0, u64::MAX, -1, "x", null, 1.5]})),
+        ("print.preview", json!({"settings": {"imposition": {"columns": 50, "rows": 10, "pages": [9999, 0, -1, "x"], "gapX": 1e308}}})),
+        ("print.preview", json!({"settings": {"imposition": {"columns": 1e9, "rows": -3, "fill": "zigzag"}}})),
+        ("print.imposition.most", json!({"settings": {"imposition": {"columns": 2, "rows": 2}, "artboards": "ignore"}})),
+        ("file.print", json!({"settings": {"copies": 999, "imposition": {"columns": 20, "rows": 25, "fill": "perPage"}}})),
+        ("print.setup", json!({"settings": {"imposition": null}})),
         ("document.export", json!({"format": "png", "rect": [1e308, -1e308, 1e308, 1e308]})),
         ("document.export", json!({"format": "png", "rect": [0, 0, 1e300, 1e300], "scale": 64})),
         ("document.export", json!({"format": "tiff", "rect": [null, "x", -1, 0.0000001], "useArtboards": true})),
