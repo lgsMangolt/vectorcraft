@@ -979,7 +979,7 @@ fn a_page_whose_content_was_skipped_is_not_taken_for_an_empty_one() {
 /// Editing data with one layer, "Art", holding one left-aligned story, "Hi", 14 pt Helvetica,
 /// anchored at the canvas centre (the template box's centre), as the editing data's text document
 /// gives it; compressed.
-fn typed_data() -> Vec<u8> {
+pub(crate) fn typed_data() -> Vec<u8> {
     let story = "<< /0 << /0 (Hi\r) /5 << /0 [ << /0 << /0 << /0 () /5 << /0 0 >> /6 0 >> >> /1 3 >> ] >> \
                  /6 << /0 [ << /0 << /0 << /0 () /5 0 /6 << /0 0 /1 14.0 /53 << /99 /CAITextPaint /0 << /0 2 /1 [ 1.0 0.0 1.0 0.0 0.0 ] >> >> >> >> >> /1 3 >> ] >> >> \
                  /1 << /0 [ << /0 0 >> ] /2 [ << /99 /PC /6 [ << /99 /F /0 << /0 [ 8191.5 8191.5 ] >> /6 [ << /99 /R /6 [ << /99 /R /6 [ << /99 /L /6 [ \

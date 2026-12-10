@@ -178,6 +178,11 @@ pub struct Prefs {
     pub low_res_proxy_eps: bool,
     pub anti_aliased_bitmaps: bool,
     pub update_links: String,
+    /// PDF With Missing Fonts: what opening a PDF, `.ai` or `.ait` without `textAs` does with text
+    /// in fonts that aren't installed and that the file carries: `ask` (open it as text; the app
+    /// offers to reopen it as curves), `outlines` (open it as curves, `textAs: outlinesMissing`) or
+    /// `text` (open it as text without asking).
+    pub pdf_missing_fonts: String,
     // Clipboard Handling
     pub copy_as_svg: bool,
     pub copy_as_pdf: bool,
@@ -439,6 +444,7 @@ impl Default for Prefs {
             low_res_proxy_eps: false,
             anti_aliased_bitmaps: false,
             update_links: s("askWhenModified"),
+            pdf_missing_fonts: s("ask"),
             copy_as_svg: true,
             copy_as_pdf: false,
             copy_aicb: false,

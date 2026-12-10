@@ -70,6 +70,18 @@ pub fn pdf_with(pages: &[PdfPage], extra: &[&str], password: Option<&str>) -> Ve
 
 /// [`pdf_with`] with more entries in the catalog (`/OCProperties << … >>`).
 pub fn pdf_with_catalog(pages: &[PdfPage], extra: &[&str], catalog: &str, password: Option<&str>) -> Vec<u8> {
+    write(pages, extra, &[], catalog, password)
+}
+
+/// [`pdf_with`] with `streams` after the `extra` objects, numbered on from them: each the bytes
+/// given under the dictionary entries given (`/Length1 …`; `/Length` is added), encrypted as the
+/// pages' content is when the file has a `password` (a font program an encrypted file carries).
+pub fn pdf_with_streams(pages: &[PdfPage], extra: &[&str], streams: &[(&str, &[u8])], password: Option<&str>) -> Vec<u8> {
+    write(pages, extra, streams, "", password)
+}
+
+/// The file of [`pdf_with_catalog`] and [`pdf_with_streams`].
+fn write(pages: &[PdfPage], extra: &[&str], streams: &[(&str, &[u8])], catalog: &str, password: Option<&str>) -> Vec<u8> {
     let id = md5(b"vectorcraft test file");
     // (O, U, file key) of the standard security handler, revision 2, permissions -4.
     let crypt = password.map(|pw| {
@@ -103,21 +115,13 @@ pub fn pdf_with_catalog(pages: &[PdfPage], extra: &[&str], catalog: &str, passwo
         d.push_str(" >>");
         objects.push(d.into_bytes());
         let num = objects.len() + 1;
-        let data = match &crypt {
-            Some((_, _, key)) => {
-                let mut k = key.clone();
-                k.extend_from_slice(&(num as u32).to_le_bytes()[..3]);
-                k.extend_from_slice(&[0, 0]);
-                rc4(&md5(&k)[..10], p.content.as_bytes())
-            }
-            None => p.content.as_bytes().to_vec(),
-        };
-        let mut s = format!("<< /Length {} >>\nstream\n", data.len()).into_bytes();
-        s.extend_from_slice(&data);
-        s.extend_from_slice(b"\nendstream");
-        objects.push(s);
+        objects.push(stream(&crypt, num, "", p.content.as_bytes()));
     }
     objects.extend(extra.iter().map(|o| o.as_bytes().to_vec()));
+    for (entries, data) in streams {
+        let num = objects.len() + 1;
+        objects.push(stream(&crypt, num, entries, data));
+    }
     if let Some((o, u, _)) = &crypt {
         objects.push(format!("<< /Filter /Standard /V 1 /R 2 /O <{}> /U <{}> /P -4 >>", hex(o), hex(u)).into_bytes());
     }
@@ -138,6 +142,24 @@ pub fn pdf_with_catalog(pages: &[PdfPage], extra: &[&str], catalog: &str, passwo
     let (size, id) = (objects.len() + 1, hex(&id));
     out.extend(format!("trailer\n<< /Size {size} /Root 1 0 R /ID [<{id}> <{id}>]{encrypt} >>\nstartxref\n{xref}\n%%EOF\n").bytes());
     out
+}
+
+/// Stream object `num` of `data` with the dictionary `entries` and its length, encrypted with the
+/// file key of `crypt` (O, U, file key) when there is one.
+fn stream(crypt: &Option<(Vec<u8>, Vec<u8>, Vec<u8>)>, num: usize, entries: &str, data: &[u8]) -> Vec<u8> {
+    let data = match crypt {
+        Some((_, _, key)) => {
+            let mut k = key.clone();
+            k.extend_from_slice(&(num as u32).to_le_bytes()[..3]);
+            k.extend_from_slice(&[0, 0]);
+            rc4(&md5(&k)[..10], data)
+        }
+        None => data.to_vec(),
+    };
+    let mut s = format!("<< /Length {} {entries}>>\nstream\n", data.len()).into_bytes();
+    s.extend_from_slice(&data);
+    s.extend_from_slice(b"\nendstream");
+    s
 }
 
 /// RC4 of `data` with `key`.

@@ -69,7 +69,7 @@ pub(crate) use load::page_or_editing_data;
 pub(crate) use load::source;
 pub use load::{
     Loaded, RasterImage, ReadFile, detect, file_name, load, load_with, open_bytes, open_bytes_with, open_read, open_template, raster_image,
-    read_for_open, texture_image,
+    read_for_open, texture_image, with_missing_fonts_pref,
 };
 pub use load::{losses_summary, overwrite_losses};
 pub use naming::{NameParts as FileNameParts, parse_date as parse_file_date, render as render_file_name};
@@ -213,7 +213,7 @@ mod tests_pxrread;
 mod tests_epsimport;
 
 #[cfg(test)]
-mod tests_aiimport;
+pub(crate) mod tests_aiimport;
 
 #[cfg(test)]
 mod tests_pdflayers;

@@ -94,6 +94,7 @@ mod live;
 mod livecorners;
 mod maskview;
 pub(super) mod menucmds;
+mod missingcurves;
 mod nativefile;
 mod newart;
 mod newdoc;

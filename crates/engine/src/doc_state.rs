@@ -97,6 +97,21 @@ pub struct DocState {
     /// paths the document links to are looked at within them later too, when the Links panel
     /// asks about a link outside any caller's scope.
     pub opened_by: Option<Arc<file_access::AutomationRoots>>,
+    /// How a PDF, `.ai` or `.ait` read from a file was opened, for `file.reopenAsCurves`; `None` for
+    /// any other document. Not saved.
+    pub reopen: Option<Reopen>,
+}
+
+/// A PDF, `.ai` or `.ait` just opened from a file (`document.open {path}`): what reading it again
+/// with its missing fonts as curves needs (`file.reopenAsCurves`).
+#[derive(Clone, Debug)]
+pub struct Reopen {
+    /// The `document.open` params it was read with, its `path` among them and never `dataBase64`.
+    /// A `password` stays here, in memory: it is never written to a file or a recovery copy.
+    pub params: Value,
+    /// The document's revision right after it opened: any change since (an edit, a selection)
+    /// moves it.
+    pub revision: u64,
 }
 
 static NEXT_DOC_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -274,6 +289,7 @@ impl DocState {
             import_losses: vec![],
             last_perspective: None,
             opened_by: file_access::current(),
+            reopen: None,
         }
     }
     /// Unsaved changes: the document differs from the saved one (selection changes and changes that

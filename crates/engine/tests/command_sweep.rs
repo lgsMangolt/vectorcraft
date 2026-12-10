@@ -527,6 +527,12 @@ fn structured_junk() {
         ("document.open", json!({"name": "x.svg", "dataBase64": "PHN2Zz4="})),
         ("document.open", json!({"name": "x.pdf", "dataBase64": "JVBERi0xLjQK"})),
         ("document.open", json!({"name": "x.vectorcraft", "dataBase64": "e30="})),
+        // PDF With Missing Fonts: a textAs that isn't one, a preference value that isn't one, and
+        // a reopen with params it doesn't take.
+        ("file.open", json!({"name": "x.pdf", "dataBase64": "JVBERi0=", "textAs": "outlinesMissingX"})),
+        ("document.open", json!({"name": "x.pdf", "dataBase64": "JVBERi0=", "textAs": "outlinesMissingX"})),
+        ("prefs.set", json!({"key": "pdfMissingFonts", "value": "sometimes"})),
+        ("file.reopenAsCurves", json!({"textAs": 7})),
         ("document.activate", json!({"index": 99})),
         ("file.close", json!({"index": 99})),
         ("file.new", json!({"width": -1, "height": 0, "artboards": 1000000})),

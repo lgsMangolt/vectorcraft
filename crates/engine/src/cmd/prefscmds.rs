@@ -338,6 +338,13 @@ pub const PREF_SPECS: &[PrefSpec] = &[
         "Update Links",
         choice(&[("automatically", "Automatically"), ("manually", "Manually"), ("askWhenModified", "Ask When Modified")])
     ),
+    p!(
+        "pdfMissingFonts",
+        "File Handling",
+        "Files",
+        "PDF With Missing Fonts",
+        choice(&[("ask", "Ask"), ("outlines", "Open as Curves"), ("text", "Keep as Text")])
+    ),
     // Clipboard Handling
     p!("copyAsSvg", "Clipboard Handling", "On Copy", "Include SVG Code", bool),
     p!("copyAsPdf", "Clipboard Handling", "On Copy", "PDF", bool),

@@ -11,7 +11,7 @@ use super::super::{Result, Session, bad, bool_or, clipboard, parse_range, str_pa
 use super::pdfimport::LoadOptions;
 use super::{Format, SAVE_FORMATS, absolute_path, file_stamp, format, psdread, read_file, readable_format_for_name};
 use crate::cmd::links::Resolved;
-use crate::{EngineError, Prefs};
+use crate::{EngineError, Prefs, Reopen};
 
 /// A file read into a document, with its format and non-fatal import notes.
 pub struct Loaded {
@@ -29,6 +29,10 @@ pub struct Loaded {
     /// A PDF, or a `.ai` or `.ait` that holds a PDF, read through the editor's own copy of its art
     /// that it carries (its layers), not from its PDF part alone.
     pub editing_data: bool,
+    /// The families whose text came in as curves because they are missing here and the file
+    /// carries them (`textAs: outlinesMissing`), each once, in the order met; empty for a file read
+    /// from its editing copy or the document it carries, which keep their type as type.
+    pub outlined_fonts: Vec<String>,
 }
 
 impl Loaded {
@@ -182,6 +186,8 @@ fn through_editing_data(
     unit: f64,
 ) -> (Document, Vec<String>, bool) {
     let Some(layers) = layers else { return (doc, warnings, false) };
+    // Only `outlines` reads the type as outlines: `outlinesMissing` reads the editing copy's type
+    // as type, as `text` does (see [`missing_as_text`]).
     let outlined = opts.text_as == vectorcraft_pdf::TextAs::Outlines;
     let (doc, mut warnings, read) = vectorcraft_eps::layered_ai_from(layers, doc, warnings, outlined, opts.trust_editing_data, unit);
     // The layers weren't read (or couldn't be): the notes of reading the PDF part still hold.
@@ -226,9 +232,19 @@ fn reads_editing_copy(opts: &LoadOptions) -> bool {
 /// May a file opened with `opts` open from the editor's own copy of its art without its PDF part
 /// being imported ([`vectorcraft_eps::ai_layers_alone`]): it reads the editor's copy, on the pages'
 /// trim boxes (the crop box asked for, as a file with the editor's copy opens on them), with its
-/// type as text?
+/// type as text (`textAs: text`, or `outlinesMissing`, which the editor's copy reads as text)?
 fn reads_layers_alone(opts: &LoadOptions) -> bool {
-    reads_editing_copy(opts) && opts.crop == vectorcraft_pdf::CropTo::Crop && opts.text_as != vectorcraft_pdf::TextAs::Outlines
+    use vectorcraft_pdf::TextAs;
+    reads_editing_copy(opts) && opts.crop == vectorcraft_pdf::CropTo::Crop && matches!(opts.text_as, TextAs::Text | TextAs::OutlinesMissing)
+}
+
+/// `opts` for a file `opened` that will read the editor's own copy of its art it carries
+/// ([`reads_editing_copy`]): `textAs: outlinesMissing` reads as `text` there, its PDF part too
+/// (the layers take their type from it, and a page of type alone opens from the copy alone). The
+/// type the editor's copy keeps is type; nothing is turned into curves. `None`: `opts` as they are.
+fn missing_as_text(opened: &vectorcraft_pdf::Opened, opts: &LoadOptions) -> Option<LoadOptions> {
+    (opts.text_as == vectorcraft_pdf::TextAs::OutlinesMissing && reads_editing_copy(opts) && opened.has_illustrator_data())
+        .then(|| LoadOptions { text_as: vectorcraft_pdf::TextAs::Text, ..opts.clone() })
 }
 
 /// The editor's own copy of its art that `opened` carries (as [`vectorcraft_pdf::illustrator_data`]
@@ -258,10 +274,11 @@ fn is_page_note(w: &str) -> bool {
 }
 
 /// The document read from the editing data alone with its type as outlines when `opts` asks for
-/// them (`textAs: outlines`): the page that would have them has none to give. Threaded type first
-/// flows through its frames (the editing data gives a story in its first frame), and the outlined
-/// frames leave their threads. Each outline group keeps its type's transparency, opacity mask and
-/// effects.
+/// them (`textAs: outlines`): the page that would have them has none to give. `outlinesMissing`
+/// keeps it as type, as `text` does: the editing data carries no font programs to draw. Threaded
+/// type first flows through its frames (the editing data gives a story in its first frame), and
+/// the outlined frames leave their threads. Each outline group keeps its type's transparency,
+/// opacity mask and effects.
 pub(super) fn outlined_if_asked(mut doc: Document, warnings: Vec<String>, opts: &LoadOptions) -> (Document, Vec<String>) {
     if opts.text_as != vectorcraft_pdf::TextAs::Outlines {
         return (doc, warnings);
@@ -345,6 +362,7 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
     let mut converted = false;
     let mut preview_only = false;
     let mut editing_data = false;
+    let mut outlined_fonts = vec![];
     let (mut doc, mut warnings, restored) = match format.id {
         // EPS, .ps and PostScript .ai: the document our EPS files carry, else the PostScript read.
         _ if matches!(format.id, "eps" | "ps") || vectorcraft_pdf::is_postscript(bytes) => {
@@ -371,6 +389,9 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
             // The file is read and checked once, for the document it carries, its pages, the
             // editor's copy and its File Info.
             let opened = vectorcraft_pdf::open_pdf(bytes, opts.password.as_deref());
+            // A file read through its editor's copy keeps its type as type.
+            let as_text = opened.as_ref().ok().and_then(|o| missing_as_text(o, opts));
+            let opts = as_text.as_ref().unwrap_or(opts);
             // Saved with Preserve Editing: the document it carries, unless some pages are picked.
             let editing = (opts.pages.is_none() && opts.native)
                 .then(|| opened.as_ref().ok().and_then(|o| o.editing()))
@@ -398,7 +419,8 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
                     }
                 }
                 match imported() {
-                    Ok(r) => {
+                    Ok(mut r) => {
+                        let fonts = std::mem::take(&mut r.outlined_fonts);
                         // The editor's copy, read once the import is done with the pages, unless
                         // its layers were read before it.
                         let private = layers.is_none().then(|| opened.as_ref().ok().and_then(|o| editing_copy(o, opts))).flatten();
@@ -427,6 +449,11 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
                             }
                         };
                         editing_data = read;
+                        // The fonts turned into curves are those of the PDF part, when it is the
+                        // document.
+                        if !read {
+                            outlined_fonts = fonts;
+                        }
                         Ok((doc, warnings))
                     }
                     // Saved without its PDF part: the editing copy is all the file has (`pages` that
@@ -501,7 +528,10 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
         doc.title = title;
     }
     warnings.extend(doc.images.values().filter_map(|b| size_note(&b.bytes)));
-    Ok(Loaded { doc, format, warnings, restored, converted, preview_only, editing_data })
+    if restored {
+        outlined_fonts.clear();
+    }
+    Ok(Loaded { doc, format, warnings, restored, converted, preview_only, editing_data, outlined_fonts })
 }
 
 /// Import SVG text, reading the files its images link to (relative links from `folder`, the SVG's
@@ -535,10 +565,31 @@ pub fn open_bytes(s: &mut Session, name: &str, bytes: &[u8], path: Option<String
     open_bytes_with(s, name, bytes, path, &Value::Null)
 }
 
-/// [`open_bytes`] with the `document.open` options in `p` ([`LoadOptions::from_params`]).
+/// [`open_bytes`] with the `document.open` options in `p` ([`LoadOptions::from_params`]), and
+/// Preferences › File Handling › PDF With Missing Fonts when `p` gives no `textAs`
+/// ([`with_missing_fonts_pref`]).
 pub fn open_bytes_with(s: &mut Session, name: &str, bytes: &[u8], path: Option<String>, p: &Value) -> Result<Value> {
     let update_links = s.prefs.update_links == "automatically";
-    open_read(s, read_for_open(name, bytes, path, p, update_links, s.prefs.low_res_proxy_eps)?)
+    let p = with_missing_fonts_pref(&s.prefs, name, bytes, p);
+    open_read(s, read_for_open(name, bytes, path, &p, update_links, s.prefs.low_res_proxy_eps)?)
+}
+
+/// `document.open` params `p` for the file `name` (`bytes`), with Preferences › File Handling ›
+/// PDF With Missing Fonts: a PDF, `.ai` or `.ait` opens with `textAs: outlinesMissing` when the
+/// preference is Open as Curves (`outlines`) and `p` gives no `textAs`; Ask and Keep as Text open
+/// it as text, as does a `textAs` given. Other files, and params that aren't an object, as given.
+pub fn with_missing_fonts_pref(prefs: &Prefs, name: &str, bytes: &[u8], p: &Value) -> Value {
+    let given = p.get("textAs").is_some_and(|v| !v.is_null());
+    if prefs.pdf_missing_fonts != "outlines" || given || !detect(name, bytes).is_some_and(|f| matches!(f.id, "pdf" | "ai" | "ait")) {
+        return p.clone();
+    }
+    let mut params = match p {
+        Value::Object(o) => o.clone(),
+        Value::Null => Default::default(),
+        _ => return p.clone(),
+    };
+    params.insert("textAs".into(), json!(vectorcraft_pdf::TextAs::OutlinesMissing.id()));
+    Value::Object(params)
 }
 
 /// A file read for `document.open` but not opened yet ([`read_for_open`], [`open_read`]).
@@ -549,6 +600,8 @@ pub struct ReadFile {
     path: Option<String>,
     /// What became of its linked files.
     links: Resolved,
+    /// The params `file.reopenAsCurves` reads it again with ([`Reopen::params`]).
+    reopen: Option<Value>,
 }
 
 #[cfg(test)]
@@ -569,13 +622,25 @@ pub fn read_for_open(name: &str, bytes: &[u8], path: Option<String>, p: &Value, 
     let mut loaded = load_with(name, bytes, &opts)?;
     let links = crate::cmd::links::resolve(&mut loaded.doc, path.as_deref(), update_links, low_res_proxy_eps);
     Session::refresh_text_bounds(&mut loaded.doc);
-    Ok(ReadFile { loaded, opts, path, links })
+    let reopen = reopen_params(loaded.format, path.as_deref(), p);
+    Ok(ReadFile { loaded, opts, path, links, reopen })
+}
+
+/// The params a file of `format` read from `path` with the `document.open` params `p` is read again
+/// with by `file.reopenAsCurves`: `p` with that path and without `dataBase64` (a `password` is
+/// kept, in memory only). `None` but for a PDF, `.ai` or `.ait` read from a path.
+fn reopen_params(format: &Format, path: Option<&str>, p: &Value) -> Option<Value> {
+    let path = path.filter(|_| matches!(format.id, "pdf" | "ai" | "ait"))?;
+    let mut params = p.as_object().cloned().unwrap_or_default();
+    params.remove("dataBase64");
+    params.insert("path".into(), json!(path));
+    Some(Value::Object(params))
 }
 
 /// The second half of [`open_bytes_with`]: open a file [`read_for_open`] read as the new active
 /// document → `document.open`'s result.
 pub fn open_read(s: &mut Session, file: ReadFile) -> Result<Value> {
-    open_loaded(s, file.loaded, file.links, file.path, &file.opts, false)
+    open_loaded(s, file.loaded, file.links, file.path, &file.opts, false, file.reopen)
 }
 
 /// File → New from Template: any readable file (at `path`, if it is one: its links are looked for
@@ -588,13 +653,22 @@ pub fn open_template(s: &mut Session, name: &str, bytes: &[u8], path: Option<&st
         ));
     }
     let links = crate::cmd::links::resolve(&mut loaded.doc, path, s.prefs.update_links == "automatically", s.prefs.low_res_proxy_eps);
-    open_loaded(s, loaded, links, path.map(str::to_string), &LoadOptions::default(), true)
+    open_loaded(s, loaded, links, path.map(str::to_string), &LoadOptions::default(), true, None)
 }
 
-/// Make a loaded file the new active document; `links` is what became of its linked files, and
-/// `opts` are the options it was read with.
-fn open_loaded(s: &mut Session, loaded: Loaded, links: Resolved, path: Option<String>, opts: &LoadOptions, as_template: bool) -> Result<Value> {
-    let Loaded { mut doc, format, warnings, restored, converted, .. } = loaded.with_grid_prefs(&s.prefs);
+/// Make a loaded file the new active document; `links` is what became of its linked files, `opts`
+/// are the options it was read with, and `reopen` the params `file.reopenAsCurves` reads it again
+/// with ([`Reopen`]).
+fn open_loaded(
+    s: &mut Session,
+    loaded: Loaded,
+    links: Resolved,
+    path: Option<String>,
+    opts: &LoadOptions,
+    as_template: bool,
+    reopen: Option<Value>,
+) -> Result<Value> {
+    let Loaded { mut doc, format, warnings, restored, converted, outlined_fonts, .. } = loaded.with_grid_prefs(&s.prefs);
     // EPS now has an ordinary Save path. Its preview, partial-program and damaged-editing
     // fallbacks must ask before overwriting the richer source they could not fully read.
     let losses: Vec<String> = warnings
@@ -642,12 +716,55 @@ fn open_loaded(s: &mut Session, loaded: Loaded, links: Resolved, path: Option<St
     st.converted = converted;
     st.imported_from = source_path;
     st.import_losses = losses;
+    st.reopen = reopen.map(|params| Reopen { params, revision: st.revision });
     let opened = &s.documents()[index];
     let (title, file_info_title) = (opened.title(), opened.doc.title.clone());
     Ok(super::merge(
-        json!({ "index": index, "title": title, "fileInfoTitle": file_info_title, "format": format.id, "warnings": warnings, "restored": restored }),
+        json!({
+            "index": index,
+            "title": title,
+            "fileInfoTitle": file_info_title,
+            "format": format.id,
+            "warnings": warnings,
+            "restored": restored,
+            "outlinedFonts": outlined_fonts,
+        }),
         links.to_json(),
     ))
+}
+
+/// Why `file.reopenAsCurves` can't read the active document again.
+const NOT_REOPENABLE: &str = "only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves";
+/// Why `file.reopenAsCurves` won't read it again: that would lose the changes.
+const CHANGED_SINCE_OPENED: &str = "the document changed since it opened: undo the changes or revert it first";
+
+/// `file.reopenAsCurves`: read the PDF, `.ai` or `.ait` the active document was just opened from
+/// again, from its path with the params it was opened with (pages, box, password…) and
+/// `textAs: outlinesMissing`, and put it in the document's place in the same tab, as File › Revert
+/// does → `{outlinedFonts, warnings}`. Refused for any other document, and once the document
+/// changed since it opened; when the file can't be read, the document is left as it is.
+pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
+    const C: &str = "file.reopenAsCurves";
+    let index = s.active_index().ok_or(EngineError::NoDocument)?;
+    let st = s.doc()?;
+    let reopen = st.reopen.as_ref().ok_or_else(|| bad(C, NOT_REOPENABLE))?;
+    if st.revision != reopen.revision {
+        return Err(bad(C, CHANGED_SINCE_OPENED));
+    }
+    let mut params = reopen.params.as_object().cloned().ok_or_else(|| bad(C, NOT_REOPENABLE))?;
+    let path = params.get("path").and_then(Value::as_str).map(str::to_string).ok_or_else(|| bad(C, NOT_REOPENABLE))?;
+    params.insert("textAs".into(), json!(vectorcraft_pdf::TextAs::OutlinesMissing.id()));
+    let (title, uid) = (st.doc.title.clone(), st.uid);
+    let bytes = read_file(&path)?;
+    let update_links = s.prefs.update_links == "automatically";
+    let file = read_for_open(&path, &bytes, Some(path.clone()), &Value::Object(params), update_links, s.prefs.low_res_proxy_eps)?;
+    let Loaded { mut doc, warnings, outlined_fonts, .. } = file.loaded.with_grid_prefs(&s.prefs);
+    // The same tab: its title and its place, a template opened as an untitled document too.
+    doc.template = false;
+    doc.title = title;
+    crate::cmd::recovery::forget(s, uid);
+    s.replace_document(index, doc);
+    Ok(json!({ "outlinedFonts": outlined_fonts, "warnings": warnings }))
 }
 
 /// A file named by a command's params: `{path}` (read from disk) or `{name, dataBase64}`.
