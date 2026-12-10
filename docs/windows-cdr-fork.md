@@ -122,6 +122,11 @@ The installed executable must be rebuilt and replaced before those internal chan
 are visible. The prior CDR text-outline importer fix is included in the separately
 installed build, and its limitations remain in `cdr-import.md`.
 
+Icon (2026-12-09): a folded white sheet with an F cut out, on cobalt blue. The
+source is the hand-written `assets/fork/fork.svg`; `fork-128.png`, `fork-256.png` and
+`fork.ico` (16 to 256 px) are rendered from it. A new icon on the installed
+`Fork-v2.exe` is how to tell the build changed.
+
 Legal reference check for this local personalisation: the selective software-law
 source was unavailable, so no legal compliance conclusion or trademark-clearance
 claim was made. Review source and brand availability before external distribution.
