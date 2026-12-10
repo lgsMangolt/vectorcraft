@@ -26,21 +26,25 @@ fn missing_font() -> Vec<u8> {
 
 /// A PDF of `pages`, whose content draws with `/F1`: Source Sans 9 ([`missing_font`]), a
 /// TrueType font the file carries; encrypted with `password` when given.
-fn missing_font_pdf(mut pages: Vec<PdfPage>, password: Option<&str>) -> Vec<u8> {
+fn missing_font_pdf(pages: Vec<PdfPage>, password: Option<&str>) -> Vec<u8> {
+    font_pdf(pages, password, "SourceSans9-Regular", &missing_font())
+}
+
+/// A PDF of `pages`, whose content draws with `/F1`: the TrueType font `program` named `name`,
+/// which the file carries; encrypted with `password` when given.
+fn font_pdf(mut pages: Vec<PdfPage>, password: Option<&str>, name: &str, program: &[u8]) -> Vec<u8> {
     let font = first_extra(pages.len());
     for p in &mut pages {
         p.resources = format!("/Font << /F1 {font} 0 R >>");
     }
-    let dict =
-        format!("<< /Type /Font /Subtype /TrueType /BaseFont /SourceSans9-Regular /Encoding /WinAnsiEncoding /FontDescriptor {} 0 R >>", font + 1);
+    let dict = format!("<< /Type /Font /Subtype /TrueType /BaseFont /{name} /Encoding /WinAnsiEncoding /FontDescriptor {} 0 R >>", font + 1);
     let descriptor = format!(
-        "<< /Type /FontDescriptor /FontName /SourceSans9-Regular /Flags 32 /FontBBox [-500 -300 1500 1000] /ItalicAngle 0 \
+        "<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [-500 -300 1500 1000] /ItalicAngle 0 \
          /Ascent 1024 /Descent -400 /CapHeight 660 /StemV 80 /FontFile2 {} 0 R >>",
         font + 2
     );
-    let program = missing_font();
     let length1 = format!("/Length1 {} ", program.len());
-    pdf_with_streams(&pages, &[&dict, &descriptor], &[(&length1, &program)], password)
+    pdf_with_streams(&pages, &[&dict, &descriptor], &[(&length1, program)], password)
 }
 
 /// A page `w` × `h` pt with `text` in the missing font, 24 pt, at 20, 50.
@@ -200,6 +204,46 @@ fn reopen_as_curves_still_works_after_a_selection_or_an_undone_edit() {
     assert_eq!(texts_and_paths(&s).0, 0);
 }
 
+/// Why `file.reopenAsCurves` keeps a document none of whose text would become curves.
+const NOTHING: &str = "there is no text in a missing font that the file carries to turn into curves";
+
+#[test]
+fn reopen_as_curves_ends_once_the_document_is_saved() {
+    let pdf = missing_font_pdf(vec![page(300.0, 200.0, "Gagaku")], None);
+    let path = written("saved", "missing.pdf", &pdf);
+    let mut s = Session::new();
+    s.execute("document.open", &json!({"path": path})).unwrap();
+    let native = std::path::Path::new(&path).with_extension("vectorcraft").to_string_lossy().into_owned();
+    s.execute("document.save", &json!({"path": native})).unwrap();
+    assert!(s.doc().unwrap().reopen.is_none(), "the tab now holds the saved file");
+    let doc = s.doc().unwrap().doc.clone();
+    let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves"), "{e}");
+    assert!(std::sync::Arc::ptr_eq(&s.doc().unwrap().doc, &doc), "the document is intact");
+    assert_eq!(texts_and_paths(&s).0, 1);
+    assert!(!s.doc().unwrap().is_dirty());
+}
+
+#[test]
+fn reopen_as_curves_leaves_a_pdf_whose_fonts_are_installed_alone() {
+    // Source Sans 3 under its own name: the font is available here, so nothing becomes curves.
+    let pdf = font_pdf(vec![page(300.0, 200.0, "Gagaku")], None, "SourceSans3-Regular", SOURCE_SANS);
+    let path = written("installed", "installed.pdf", &pdf);
+    let mut s = Session::new();
+    let r = s.execute("document.open", &json!({"path": path})).unwrap();
+    assert_eq!(r["outlinedFonts"], json!([]), "{r}");
+    assert_eq!(texts_and_paths(&s).0, 1, "{r}");
+    let id = text_ids(&s)[0];
+    s.execute("select.set", &json!({"ids": [id]})).unwrap();
+    let doc = s.doc().unwrap().doc.clone();
+    let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
+    assert!(e.contains(NOTHING), "{e}");
+    let st = s.doc().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&st.doc, &doc), "the document is intact");
+    assert!(st.reopen.is_some(), "it can still be reopened later");
+    assert_eq!(texts_and_paths(&s).0, 1);
+}
+
 #[test]
 fn an_ai_read_from_its_editing_copy_has_nothing_to_turn_into_curves() {
     // A `.ai` whose page draws nothing and whose editing copy holds one story, "Hi": it opens from
@@ -215,6 +259,13 @@ fn an_ai_read_from_its_editing_copy_has_nothing_to_turn_into_curves() {
         let r = s.execute("document.open", &p).unwrap();
         assert_eq!(r["outlinedFonts"], json!([]), "{extra}: {r}");
         assert_eq!(texts_and_paths(&s).0, 1, "the type stays type: {extra}: {r}");
+        // Reopening it with its missing fonts as curves would turn nothing into curves: refused,
+        // the document, its history and its reopen state as they were.
+        let doc = s.doc().unwrap().doc.clone();
+        let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
+        assert!(e.contains(NOTHING), "{extra}: {e}");
+        assert!(std::sync::Arc::ptr_eq(&s.doc().unwrap().doc, &doc), "{extra}: the document is intact");
+        assert!(s.doc().unwrap().reopen.is_some(), "{extra}");
         let layers: Vec<_> = s.doc().unwrap().doc.layers.iter().map(|l| l.name.clone().unwrap_or_default()).collect();
         assert_eq!(layers, ["Art"], "the editing copy's layers: {extra}");
         // The preference at outlines reads it the same way.

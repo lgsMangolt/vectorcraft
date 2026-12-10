@@ -935,6 +935,9 @@ impl SaveJob {
             st.save_artboards = self.snapshot.artboards.iter().map(|a| a.id).collect();
             st.converted = false;
             st.recovered = false;
+            // The tab now holds this file, not the one it was opened from: it is no longer "just
+            // opened" for `file.reopenAsCurves` (which also lets the opened document go).
+            st.reopen = None;
             if let Some(at) = self.stamped {
                 if Arc::ptr_eq(&st.doc, &self.source) {
                     st.doc = self.snapshot.clone();

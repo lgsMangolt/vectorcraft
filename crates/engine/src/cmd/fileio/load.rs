@@ -737,13 +737,16 @@ fn open_loaded(
 const NOT_REOPENABLE: &str = "only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves";
 /// Why `file.reopenAsCurves` won't read it again: that would lose the changes.
 const CHANGED_SINCE_OPENED: &str = "the document changed since it opened: undo the changes or revert it first";
+/// Why `file.reopenAsCurves` keeps the document: reading it again would turn nothing into curves.
+const NOTHING_TO_OUTLINE: &str = "there is no text in a missing font that the file carries to turn into curves";
 
 /// `file.reopenAsCurves`: read the PDF, `.ai` or `.ait` the active document was just opened from
 /// again, from its path with the params it was opened with (pages, box, password…) and
 /// `textAs: outlinesMissing`, and put it in the document's place in the same tab, as File › Revert
 /// does → `{outlinedFonts, warnings}`. Refused for any other document, and once the document
 /// was edited since it opened (a selection or view change doesn't count, and undoing the edits
-/// makes it as opened again); when the file can't be read, the document is left as it is.
+/// makes it as opened again) or saved; when the file can't be read, or reading it again would
+/// turn no text into curves, the document, its history and selection are left as they are.
 pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
     const C: &str = "file.reopenAsCurves";
     let index = s.active_index().ok_or(EngineError::NoDocument)?;
@@ -760,6 +763,9 @@ pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
     let update_links = s.prefs.update_links == "automatically";
     let file = read_for_open(&path, &bytes, Some(path.clone()), &Value::Object(params), update_links, s.prefs.low_res_proxy_eps)?;
     let Loaded { mut doc, warnings, outlined_fonts, .. } = file.loaded.with_grid_prefs(&s.prefs);
+    if outlined_fonts.is_empty() {
+        return Err(bad(C, NOTHING_TO_OUTLINE));
+    }
     // The same tab: its title and its place, a template opened as an untitled document too.
     doc.template = false;
     doc.title = title;

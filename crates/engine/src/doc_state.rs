@@ -98,7 +98,7 @@ pub struct DocState {
     /// asks about a link outside any caller's scope.
     pub opened_by: Option<Arc<file_access::AutomationRoots>>,
     /// How a PDF, `.ai` or `.ait` read from a file was opened, for `file.reopenAsCurves`; `None` for
-    /// any other document. Not saved.
+    /// any other document, and once the document is saved as a file of its own. Not saved.
     pub reopen: Option<Reopen>,
 }
 
