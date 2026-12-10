@@ -6422,6 +6422,7 @@ swatch	Yellow Green	Verde-amarelado
 	Reopen with Missing Fonts as Curves	Reabrir com fontes ausentes em curvas
 @msgplural	Text in {n} missing font is now curves|Text in {n} missing fonts is now curves	O texto de {n} fonte ausente agora está em curvas|O texto de {n} fontes ausentes agora está em curvas
 @msg	answer must be curves or text	a resposta deve ser curves ou text
-@msg	only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves	só um arquivo PDF, .ai ou .ait recém-aberto do disco pode ser reaberto com as fontes ausentes em curvas
+@msg	only a PDF, .ai or .ait file just opened from disk with text in a missing font that it carries can be reopened with its missing fonts as curves	só um arquivo PDF, .ai ou .ait recém-aberto do disco, com texto em fonte ausente que ele traga, pode ser reaberto com as fontes ausentes em curvas
 @msg	the document changed since it opened: undo the changes or revert it first	o documento mudou desde que foi aberto: desfaça as alterações ou reverta-o antes
 @msg	there is no text in a missing font that the file carries to turn into curves	não há texto em fonte ausente que o arquivo traga para virar curvas
+@msg	this file's layers (its editing data) weren't read: its PDF part opened instead, with the text in its missing fonts as curves	as camadas deste arquivo (os dados de edição) não foram lidas: abriu a parte PDF, com o texto das fontes ausentes em curvas

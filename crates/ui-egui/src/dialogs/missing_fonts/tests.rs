@@ -513,3 +513,90 @@ fn a_document_that_cannot_be_reopened_gets_no_choice() {
     let text = frame(&mut app);
     assert!(!text.contains("Open as Curves") && !text.contains(CURVES_QUESTION), "{text}");
 }
+
+/// A PDF whose missing font isn't in the file: reopening it would turn nothing into curves, so
+/// its Missing Fonts dialog has no choice.
+#[test]
+fn a_pdf_whose_missing_font_is_not_in_the_file_gets_no_choice() {
+    let root = folder("unembedded-no-choice");
+    let mut app = app_for(&root);
+    let pdf = root.join("plain.pdf");
+    let resources = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /NoSuchFontAtAll /Encoding /WinAnsiEncoding >> >>".to_string();
+    let page = vectorcraft_testkit::pdf::PdfPage {
+        resources,
+        ..vectorcraft_testkit::pdf::PdfPage::new(300.0, 200.0, "BT /F1 24 Tf 10 50 Td (Plain) Tj ET")
+    };
+    std::fs::write(&pdf, vectorcraft_testkit::pdf::pdf(&[page], None)).unwrap();
+    open(&mut app, &pdf);
+    assert!(app.session.active().unwrap().reopen.is_none());
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts");
+    assert_eq!(d.fields["curves"], false);
+    let text = frame(&mut app);
+    assert!(!text.contains("Open as Curves") && !text.contains(CURVES_QUESTION), "{text}");
+}
+
+/// A `.ai` read from its editing copy keeps its type as type: no choice either.
+#[test]
+fn an_ai_read_from_its_editing_copy_gets_no_choice() {
+    let root = folder("ai-no-choice");
+    let mut app = app_for(&root);
+    let ai = root.join("typed.ai");
+    std::fs::write(&ai, vectorcraft_testkit::ai::ai(&vectorcraft_testkit::ai::typed_data_in("ZzMissingFamily-Regular"), "")).unwrap();
+    open(&mut app, &ai);
+    assert_eq!(texts(&app), 1, "read from its editing copy");
+    assert!(app.session.active().unwrap().reopen.is_none());
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts");
+    assert_eq!(d.fields["curves"], false);
+}
+
+/// Opened again after an edit (`ui.missingFontsDialog`, as Find in Folder… does), the dialog no
+/// longer offers curves: the reopen would be refused.
+#[test]
+fn the_dialog_opened_again_after_an_edit_offers_no_curves() {
+    let root = folder("edited-no-choice");
+    let mut app = app_for(&root);
+    let pdf = missing_font_pdf(&root, "missing.pdf");
+    open(&mut app, &pdf);
+    assert_eq!(app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts").fields["curves"], true);
+    super::super::cancel(&mut app);
+    let mut id = 0;
+    app.session.active().unwrap().doc.walk(|n| {
+        if matches!(n.kind, vectorcraft_doc::NodeKind::Text(_)) {
+            id = n.id.0;
+        }
+    });
+    app.run("object.move", json!({"ids": [id], "dx": 10, "dy": 0})).unwrap();
+    app.run("ui.missingFontsDialog", json!({})).unwrap();
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts");
+    assert_eq!(d.fields["curves"], false);
+    // Undone: the document is as it opened again, and the choice comes back.
+    app.run("edit.undo", json!({})).unwrap();
+    super::super::cancel(&mut app);
+    app.run("ui.missingFontsDialog", json!({})).unwrap();
+    assert_eq!(app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts").fields["curves"], true);
+}
+
+/// A reopen refused for a reason that asking again wouldn't change (the file no longer has text in
+/// a missing font it carries) leaves the dialog without the choice, the error said.
+#[test]
+fn a_refusal_that_would_come_again_stops_offering_curves() {
+    let root = folder("refused-no-choice");
+    let mut app = app_for(&root);
+    let pdf = missing_font_pdf(&root, "missing.pdf");
+    open(&mut app, &pdf);
+    // Saved again elsewhere, now with a font that is installed here.
+    let installed = vectorcraft_testkit::pdf::font_pdf(
+        vec![vectorcraft_testkit::pdf::font_page(300.0, 200.0, "Gagaku")],
+        None,
+        "SourceSans3-Regular",
+        &vectorcraft_testkit::pdf::source_sans(),
+    );
+    std::fs::write(&pdf, installed).unwrap();
+    set(&mut app, "answer", json!("curves"));
+    let e = super::super::confirm(&mut app).unwrap_err();
+    assert!(e.contains("there is no text in a missing font that the file carries to turn into curves"), "{e}");
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("the list stays");
+    assert_eq!((&d.fields["curves"], &d.fields["fonts"][0]["family"]), (&json!(false), &json!("Source Sans 9")));
+    assert!(app.ui.status.contains("there is no text in a missing font"), "{}", app.ui.status);
+    assert_eq!(texts(&app), 1, "the document is as it opened");
+}

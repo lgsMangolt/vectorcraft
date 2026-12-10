@@ -213,6 +213,10 @@ pub struct ImportReport {
     /// The families of the fonts whose type came in as outlines because they aren't available
     /// ([`TextAs::OutlinesMissing`]), each once, in the order they were met.
     pub outlined_fonts: Vec<String>,
+    /// The families of the fonts whose shown type [`TextAs::OutlinesMissing`] turns into outlines
+    /// (they aren't available, and the file carries them), whatever the `text_as` of the import,
+    /// each once, in the order they were met: with `OutlinesMissing` they are `outlined_fonts`.
+    pub outlinable_fonts: Vec<String>,
 }
 
 /// Result of an export with non-fatal warnings (features approximated or dropped).

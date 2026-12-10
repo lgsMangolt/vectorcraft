@@ -101,7 +101,13 @@ pub fn missing_font() -> Vec<u8> {
 
 /// A PDF of `pages`, whose content draws with `/F1`: the TrueType font `program` named `name`,
 /// which the file carries; encrypted with `password` when given.
-pub fn font_pdf(mut pages: Vec<PdfPage>, password: Option<&str>, name: &str, program: &[u8]) -> Vec<u8> {
+pub fn font_pdf(pages: Vec<PdfPage>, password: Option<&str>, name: &str, program: &[u8]) -> Vec<u8> {
+    font_pdf_with_streams(pages, password, name, program, &[])
+}
+
+/// [`font_pdf`] with more `streams` after the font's program, numbered on from it
+/// ([`first_extra`] + 3 on), as [`pdf_with_streams`] writes them.
+pub fn font_pdf_with_streams(mut pages: Vec<PdfPage>, password: Option<&str>, name: &str, program: &[u8], streams: &[(&str, &[u8])]) -> Vec<u8> {
     let font = first_extra(pages.len());
     for p in &mut pages {
         p.resources = format!("/Font << /F1 {font} 0 R >>");
@@ -113,7 +119,8 @@ pub fn font_pdf(mut pages: Vec<PdfPage>, password: Option<&str>, name: &str, pro
         font + 2
     );
     let length1 = format!("/Length1 {} ", program.len());
-    pdf_with_streams(&pages, &[&dict, &descriptor], &[(&length1, program)], password)
+    let streams: Vec<(&str, &[u8])> = std::iter::once((length1.as_str(), program)).chain(streams.iter().copied()).collect();
+    pdf_with_streams(&pages, &[&dict, &descriptor], &streams, password)
 }
 
 /// A PDF of `pages`, whose content draws with `/F1`: Source Sans 9 ([`missing_font`]), a

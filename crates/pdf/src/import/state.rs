@@ -98,6 +98,9 @@ pub(super) struct Builder<'p> {
     /// The families whose type keeps its outlines because they aren't available
     /// ([`TextAs::OutlinesMissing`]), each once.
     pub(super) outlined_fonts: Vec<String>,
+    /// The families of shown type that `outlinesMissing` turns into curves (they aren't available,
+    /// and the file carries them), in every mode, each once.
+    pub(super) outlinable_fonts: Vec<String>,
     /// Font (cache key) → its characters by glyph, for CID-keyed fonts embedded without a
     /// ToUnicode map.
     pub(super) cid_text: HashMap<u128, Option<Arc<CidText>>>,

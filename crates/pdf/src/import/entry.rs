@@ -472,8 +472,8 @@ fn read_opened(
     }
     warnings.extend(depth_notes);
     let user_unit = picked.first().and_then(|&n| pages.get(n)).map_or(1.0, |page| f64::from(page.user_unit()));
-    let outlined_fonts = b.outlined_fonts;
-    Ok(ImportReport { document: doc, warnings, native: crate::editing::editing_in(pdf), only_text, user_unit, outlined_fonts })
+    let (outlined_fonts, outlinable_fonts) = (b.outlined_fonts, b.outlinable_fonts);
+    Ok(ImportReport { document: doc, warnings, native: crate::editing::editing_in(pdf), only_text, user_unit, outlined_fonts, outlinable_fonts })
 }
 
 /// The page a PDF-compatible `.ai` paints under its layers is the editor's page, not art: an opaque

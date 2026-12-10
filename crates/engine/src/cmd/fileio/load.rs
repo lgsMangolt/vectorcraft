@@ -33,6 +33,11 @@ pub struct Loaded {
     /// carries them (`textAs: outlinesMissing`), each once, in the order met; empty for a file read
     /// from its editing copy or the document it carries, which keep their type as type.
     pub outlined_fonts: Vec<String>,
+    /// The families whose shown text `textAs: outlinesMissing` turns (or would turn) into curves,
+    /// whatever the `textAs` it was read with ([`vectorcraft_pdf::ImportReport::outlinable_fonts`]):
+    /// with `outlinesMissing`, `outlined_fonts`. Empty unless the PDF part is the document (a file
+    /// read from its editing copy, the document it carries or as PostScript has none).
+    pub outlinable_fonts: Vec<String>,
 }
 
 impl Loaded {
@@ -133,6 +138,11 @@ fn image_format(f: image::ImageFormat) -> Option<&'static Format> {
 pub const EDITING_STALE: &str = "this file was changed in another app after it was saved with its editing data: it opened as plain artwork";
 /// Why a file carrying editing data opened as plain artwork: the data can't be read.
 pub const EDITING_DAMAGED: &str = "this file's editing data can't be read: it opened as plain artwork";
+/// Why a PDF that carries the editor's own copy of its art (its layers), opened with `textAs:
+/// outlinesMissing`, opened from its PDF part: that turns its text in missing fonts into curves,
+/// which the copy can't.
+pub const LAYERS_LEFT_FOR_CURVES: &str =
+    "this file's layers (its editing data) weren't read: its PDF part opened instead, with the text in its missing fonts as curves";
 
 /// Preserve Editing, for every format that carries the native document: that document when the
 /// file around it is unchanged (`editing`: whether it is, and how to get the document's bytes) and
@@ -242,6 +252,7 @@ fn reads_layers_alone(opts: &LoadOptions) -> bool {
 /// ([`reads_editing_copy`]): `textAs: outlinesMissing` reads as `text` there, its PDF part too
 /// (the layers take their type from it, and a page of type alone opens from the copy alone). The
 /// type the editor's copy keeps is type; nothing is turned into curves. `None`: `opts` as they are.
+/// (A `.pdf` first tries its PDF part with `outlinesMissing`: see [`load_with`].)
 fn missing_as_text(opened: &vectorcraft_pdf::Opened, opts: &LoadOptions) -> Option<LoadOptions> {
     (opts.text_as == vectorcraft_pdf::TextAs::OutlinesMissing && reads_editing_copy(opts) && opened.has_illustrator_data())
         .then(|| LoadOptions { text_as: vectorcraft_pdf::TextAs::Text, ..opts.clone() })
@@ -363,6 +374,7 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
     let mut preview_only = false;
     let mut editing_data = false;
     let mut outlined_fonts = vec![];
+    let mut outlinable_fonts = vec![];
     let (mut doc, mut warnings, restored) = match format.id {
         // EPS, .ps and PostScript .ai: the document our EPS files carry, else the PostScript read.
         _ if matches!(format.id, "eps" | "ps") || vectorcraft_pdf::is_postscript(bytes) => {
@@ -391,17 +403,37 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
             let opened = vectorcraft_pdf::open_pdf(bytes, opts.password.as_deref());
             // A file read through its editor's copy keeps its type as type.
             let as_text = opened.as_ref().ok().and_then(|o| missing_as_text(o, opts));
+            // A `.pdf` (not a `.ai` or `.ait`, which keep their editing copy) is first read from its
+            // PDF part with `outlinesMissing` as asked: see below.
+            let part_first = (format.id == "pdf" && as_text.is_some()).then_some(opts);
             let opts = as_text.as_ref().unwrap_or(opts);
             // Saved with Preserve Editing: the document it carries, unless some pages are picked.
             let editing = (opts.pages.is_none() && opts.native)
                 .then(|| opened.as_ref().ok().and_then(|o| o.editing()))
                 .flatten()
                 .map(|e| (e.intact, move || Some(e.data)));
-            let imported = || match &opened {
+            let imported = |opts: &LoadOptions| match &opened {
                 Ok(o) => super::pdfimport::import(bytes, o, opts, format.id != "pdf"),
                 Err(e) => Err(err(e)),
             };
             let read = restore_or_import(editing, || {
+                // A PDF carrying the editor's copy, opened with `outlinesMissing`: its PDF part,
+                // when that turns some of its text into curves (the copy keeps type as type), with
+                // a note that the layers weren't read. Else the PDF part read is the one the copy
+                // is read with, as with `text`: none of its glyphs took the curves' way, so it
+                // reads the same.
+                let mut part = None;
+                if let Some(asked) = part_first {
+                    match imported(asked) {
+                        Ok(mut r) if !r.outlined_fonts.is_empty() => {
+                            outlined_fonts = std::mem::take(&mut r.outlined_fonts);
+                            outlinable_fonts = std::mem::take(&mut r.outlinable_fonts);
+                            r.warnings.push(LAYERS_LEFT_FOR_CURVES.to_string());
+                            return Ok((r.document, r.warnings));
+                        }
+                        read => part = Some(read),
+                    }
+                }
                 // Type all from the text document and nothing that needs the PDF part: the layers
                 // alone, the PDF part not imported. Else what was read of the layers is kept for
                 // reading them with the PDF part.
@@ -418,9 +450,10 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
                         Err(read) => layers = Some(read),
                     }
                 }
-                match imported() {
+                match part.unwrap_or_else(|| imported(opts)) {
                     Ok(mut r) => {
                         let fonts = std::mem::take(&mut r.outlined_fonts);
+                        let outlinable = std::mem::take(&mut r.outlinable_fonts);
                         // The editor's copy, read once the import is done with the pages, unless
                         // its layers were read before it.
                         let private = layers.is_none().then(|| opened.as_ref().ok().and_then(|o| editing_copy(o, opts))).flatten();
@@ -453,6 +486,7 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
                         // document.
                         if !read {
                             outlined_fonts = fonts;
+                            outlinable_fonts = outlinable;
                         }
                         Ok((doc, warnings))
                     }
@@ -530,8 +564,9 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
     warnings.extend(doc.images.values().filter_map(|b| size_note(&b.bytes)));
     if restored {
         outlined_fonts.clear();
+        outlinable_fonts.clear();
     }
-    Ok(Loaded { doc, format, warnings, restored, converted, preview_only, editing_data, outlined_fonts })
+    Ok(Loaded { doc, format, warnings, restored, converted, preview_only, editing_data, outlined_fonts, outlinable_fonts })
 }
 
 /// Import SVG text, reading the files its images link to (relative links from `folder`, the SVG's
@@ -668,7 +703,7 @@ fn open_loaded(
     as_template: bool,
     reopen: Option<Value>,
 ) -> Result<Value> {
-    let Loaded { mut doc, format, warnings, restored, converted, outlined_fonts, .. } = loaded.with_grid_prefs(&s.prefs);
+    let Loaded { mut doc, format, warnings, restored, converted, outlined_fonts, outlinable_fonts, .. } = loaded.with_grid_prefs(&s.prefs);
     // EPS now has an ordinary Save path. Its preview, partial-program and damaged-editing
     // fallbacks must ask before overwriting the richer source they could not fully read.
     let losses: Vec<String> = warnings
@@ -716,7 +751,8 @@ fn open_loaded(
     st.converted = converted;
     st.imported_from = source_path;
     st.import_losses = losses;
-    st.reopen = reopen.map(|params| Reopen { params, doc: st.doc.clone() });
+    // Only a file with text that would become curves can be reopened as curves.
+    st.reopen = reopen.filter(|_| !outlinable_fonts.is_empty()).map(|params| Reopen { params, doc: st.doc.clone() });
     let opened = &s.documents()[index];
     let (title, file_info_title) = (opened.title(), opened.doc.title.clone());
     Ok(super::merge(
@@ -733,8 +769,10 @@ fn open_loaded(
     ))
 }
 
-/// Why `file.reopenAsCurves` can't read the active document again.
-const NOT_REOPENABLE: &str = "only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves";
+/// Why `file.reopenAsCurves` can't read the active document again: it wasn't just opened from such
+/// a file, or nothing in it would become curves.
+const NOT_REOPENABLE: &str =
+    "only a PDF, .ai or .ait file just opened from disk with text in a missing font that it carries can be reopened with its missing fonts as curves";
 /// Why `file.reopenAsCurves` won't read it again: that would lose the changes.
 const CHANGED_SINCE_OPENED: &str = "the document changed since it opened: undo the changes or revert it first";
 /// Why `file.reopenAsCurves` keeps the document: reading it again would turn nothing into curves.
@@ -743,10 +781,13 @@ const NOTHING_TO_OUTLINE: &str = "there is no text in a missing font that the fi
 /// `file.reopenAsCurves`: read the PDF, `.ai` or `.ait` the active document was just opened from
 /// again, from its path with the params it was opened with (pages, box, password…) and
 /// `textAs: outlinesMissing`, and put it in the document's place in the same tab, as File › Revert
-/// does → `{outlinedFonts, warnings}`. Refused for any other document, and once the document
-/// was edited since it opened (a selection or view change doesn't count, and undoing the edits
-/// makes it as opened again) or saved; when the file can't be read, or reading it again would
-/// turn no text into curves, the document, its history and selection are left as they are.
+/// does → `{outlinedFonts, warnings}`. Refused for any other document (one that opened with no
+/// text that would become curves too), and once the document was edited since it opened (a
+/// selection or view change doesn't count, and undoing the edits makes it as opened again) or
+/// saved; when the file can't be read, or reading it again would turn no text into curves, the
+/// document, its history and selection are left as they are. In that last case the file changed
+/// since it opened, and asking again would get the same answer: the document can no longer be
+/// reopened as curves.
 pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
     const C: &str = "file.reopenAsCurves";
     let index = s.active_index().ok_or(EngineError::NoDocument)?;
@@ -764,6 +805,7 @@ pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
     let file = read_for_open(&path, &bytes, Some(path.clone()), &Value::Object(params), update_links, s.prefs.low_res_proxy_eps)?;
     let Loaded { mut doc, warnings, outlined_fonts, .. } = file.loaded.with_grid_prefs(&s.prefs);
     if outlined_fonts.is_empty() {
+        s.doc_mut()?.reopen = None;
         return Err(bad(C, NOTHING_TO_OUTLINE));
     }
     // The same tab: its title and its place, a template opened as an untitled document too.

@@ -415,6 +415,28 @@ fn outlines_missing_names_a_font_once_however_many_runs_use_it() {
 }
 
 #[test]
+fn outlinable_fonts_name_what_outlines_missing_would_turn_into_curves() {
+    let bytes = two_line_pdf(SOURCE_SERIF.to_vec(), "Installed", uninstalled_serif(), "Serif Hamburg");
+    let read = |text_as| import_with_report(&bytes, &ImportOptions { text_as, ..Default::default() }).unwrap();
+    // Text: all of it stays type, and the missing family the file carries is named.
+    let text = read(TextAs::Text);
+    assert_eq!(texts(&text.document).len(), 2);
+    assert!(text.outlined_fonts.is_empty(), "{:?}", text.outlined_fonts);
+    assert_eq!(text.outlinable_fonts.len(), 1, "{:?}", text.outlinable_fonts);
+    // outlinesMissing: the same family, now turned into curves.
+    let curves = read(TextAs::OutlinesMissing);
+    assert_eq!(curves.outlined_fonts, text.outlinable_fonts);
+    assert_eq!(curves.outlinable_fonts, curves.outlined_fonts);
+    // Outlines: every font is curves, and the family would be one of them.
+    assert_eq!(read(TextAs::Outlines).outlinable_fonts, text.outlinable_fonts);
+    // A missing font the file doesn't carry, and an installed one: nothing to turn into curves.
+    let unembedded = import_with_report(&unembedded_font_pdf("NoSuchFontAtAll", "Plain"), &ImportOptions::default()).unwrap();
+    assert!(unembedded.outlinable_fonts.is_empty(), "{:?}", unembedded.outlinable_fonts);
+    let installed = import_with_report(&one_line_pdf(SOURCE_SERIF.to_vec(), "Installed"), &ImportOptions::default()).unwrap();
+    assert!(installed.outlinable_fonts.is_empty(), "{:?}", installed.outlinable_fonts);
+}
+
+#[test]
 fn outlines_missing_keeps_text_whose_font_is_not_in_the_file() {
     // A hand-written PDF: /Type1 /BaseFont /NoSuchFontAtAll, without FontFile.
     let r = import_with_report(

@@ -205,8 +205,9 @@ fn texts(app: &VectorcraftApp) -> usize {
     n
 }
 
-/// Text: the dialog's choice goes into the open and the place; its default follows Preferences ›
-/// File Handling › PDF With Missing Fonts.
+/// Text: the dialog's choice goes into the open and the place; for an open its default follows
+/// Preferences › File Handling › PDF With Missing Fonts, for a place it is Text (a place in curves
+/// is an embedded copy, not a link).
 #[test]
 fn the_text_field_goes_into_the_open() {
     use vectorcraft_testkit::pdf::{font_page, missing_font_pdf};
@@ -224,11 +225,17 @@ fn the_text_field_goes_into_the_open() {
     confirm(&mut app).unwrap();
     assert_eq!(artboard_widths(&app), [300.0, 300.0]);
     assert_eq!(texts(&app), 0, "the text in the missing font is curves");
-    // Open as Curves in Preferences: the field starts at Curves for Missing Fonts, for a place too.
+    // Open as Curves in Preferences: the field starts at Curves for Missing Fonts for an open…
     app.run("prefs.set", json!({"key": "pdfMissingFonts", "value": "outlines"})).unwrap();
+    io::open_bytes(&mut app, "two.pdf", &bytes, None).unwrap();
+    assert_eq!(field(&app, "textAs"), "outlinesMissing");
+    cancel(&mut app);
+    // …and at Text for a place, which then stays linked to the file.
     app.run("file.new", json!({"width": 400, "height": 400})).unwrap();
     place(&mut app, &bytes, json!({})).unwrap();
-    assert_eq!(field(&app, "textAs"), "outlinesMissing");
+    assert_eq!(field(&app, "textAs"), "text");
+    // Curves for Missing Fonts chosen: placed as curves.
+    set(&mut app, "textAs", json!("outlinesMissing"));
     confirm(&mut app).unwrap();
     assert!(app.session.active().unwrap().selection.objects.len() == 1 && texts(&app) == 0, "placed as curves");
     // A textAs given to file.place is the field's value.

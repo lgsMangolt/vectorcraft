@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use vectorcraft_doc::{Node, NodeId, NodeKind};
-use vectorcraft_testkit::ai;
+use vectorcraft_testkit::ai::{self, ascii85};
 use vectorcraft_testkit::pdf::{PdfPage, first_extra, pdf_with};
 
 use super::*;
@@ -978,24 +978,9 @@ fn a_page_whose_content_was_skipped_is_not_taken_for_an_empty_one() {
 
 /// Editing data with one layer, "Art", holding one left-aligned story, "Hi", 14 pt Helvetica,
 /// anchored at the canvas centre (the template box's centre), as the editing data's text document
-/// gives it; compressed.
+/// gives it ([`ai::typed_data_in`]); compressed.
 pub(crate) fn typed_data() -> Vec<u8> {
-    let story = "<< /0 << /0 (Hi\r) /5 << /0 [ << /0 << /0 << /0 () /5 << /0 0 >> /6 0 >> >> /1 3 >> ] >> \
-                 /6 << /0 [ << /0 << /0 << /0 () /5 0 /6 << /0 0 /1 14.0 /53 << /99 /CAITextPaint /0 << /0 2 /1 [ 1.0 0.0 1.0 0.0 0.0 ] >> >> >> >> >> /1 3 >> ] >> >> \
-                 /1 << /0 [ << /0 0 >> ] /2 [ << /99 /PC /6 [ << /99 /F /0 << /0 [ 8191.5 8191.5 ] >> /6 [ << /99 /R /6 [ << /99 /R /6 [ << /99 /L /6 [ \
-                 << /99 /S /0 << /0 [ 0.0 0.0 ] >> /15 << /0 3 >> >> ] >> ] >> ] >> ] >> ] >> ] >> >>";
-    let document = format!(
-        "/0 << /1 << /0 [ << /0 << /0 << /0 (Helvetica) >> >> >> ] >> /8 << /0 [ << /0 << /0 [ 0 0 ] /2 << /2 [ 1 0 0 1 0 0 ] >> >> >> ] >> >>\n/1 << /1 [ {story} ] /2 << /1 12.0 >> >>\n"
-    );
-    let lines: Vec<String> = ascii85(document.as_bytes()).as_bytes().chunks(60).map(|c| format!("%{}", String::from_utf8_lossy(c))).collect();
-    let text = "/AI11Text :\n0 /FreeUndo ,\n0 /FrameIndex ,\n0 /StoryIndex ,\n2 /TextAntialiasing ,\n;\n";
-    let data = format!(
-        "%!PS-Adobe-3.0 \n%%BoundingBox: 0 0 100 100\n%%HiResBoundingBox: 0 0 100 100\n%AI3_Cropmarks: 0 0 100 100\n%AI3_TemplateBox: 50 50 50 50\n\
-         %AI5_NumLayers: 1\n{}%AI11_BeginTextDocument\n/AI11TextDocument : /ASCII85Decode ,\n{}\n%AI11_EndTextDocument\n%%Trailer\n",
-        ai::layer("Art", text),
-        lines.join("\n")
-    );
-    compressed(data.as_bytes())
+    compressed(&ai::typed_data_in("Helvetica"))
 }
 
 /// How many text objects and how many paths the open document holds.
@@ -1190,22 +1175,6 @@ fn type_asked_for_as_outlines_opens_a_file_whose_type_shows_from_its_pdf_part() 
     let r = open(&mut s, "type.ai", &file, json!({"textAs": "outlines"})).unwrap();
     assert!(r["warnings"].to_string().contains("outlines"), "{r}");
     assert_ne!(names(&s.doc().unwrap().doc.layers), ["Art"], "{r}");
-}
-
-/// `data` as ASCII85, up to the `~>`.
-fn ascii85(data: &[u8]) -> String {
-    let mut out = String::new();
-    for chunk in data.chunks(4) {
-        let mut x = chunk.iter().enumerate().fold(0u32, |v, (i, b)| v | u32::from(*b) << (24 - 8 * i));
-        let mut d = [0u8; 5];
-        for c in d.iter_mut().rev() {
-            *c = (x % 85) as u8 + b'!';
-            x /= 85;
-        }
-        out.extend(d.iter().take(chunk.len() + 1).map(|c| char::from(*c)));
-    }
-    out.push_str("~>");
-    out
 }
 
 /// Page content drawing one glyph and then `rest` in 10 pt on the baseline at `y`, from x = 14, in

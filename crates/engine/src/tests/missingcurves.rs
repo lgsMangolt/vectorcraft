@@ -121,7 +121,7 @@ fn reopen_as_curves_refuses_after_an_edit_and_for_other_files() {
     assert!(std::sync::Arc::ptr_eq(&s.doc().unwrap().doc, &doc), "the document is intact");
     assert_eq!(texts_and_paths(&s).0, 1);
 
-    let only = "only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves";
+    let only = NOT_REOPENABLE;
     // An SVG opened from disk.
     let svg = written(
         "refuses-svg",
@@ -163,6 +163,9 @@ fn reopen_as_curves_still_works_after_a_selection_or_an_undone_edit() {
 
 /// Why `file.reopenAsCurves` keeps a document none of whose text would become curves.
 const NOTHING: &str = "there is no text in a missing font that the file carries to turn into curves";
+/// Why `file.reopenAsCurves` refuses a document it can't read again with text as curves.
+const NOT_REOPENABLE: &str =
+    "only a PDF, .ai or .ait file just opened from disk with text in a missing font that it carries can be reopened with its missing fonts as curves";
 
 #[test]
 fn reopen_as_curves_ends_once_the_document_is_saved() {
@@ -175,7 +178,7 @@ fn reopen_as_curves_ends_once_the_document_is_saved() {
     assert!(s.doc().unwrap().reopen.is_none(), "the tab now holds the saved file");
     let doc = s.doc().unwrap().doc.clone();
     let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
-    assert!(e.contains("only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves"), "{e}");
+    assert!(e.contains(NOT_REOPENABLE), "{e}");
     assert!(std::sync::Arc::ptr_eq(&s.doc().unwrap().doc, &doc), "the document is intact");
     assert_eq!(texts_and_paths(&s).0, 1);
     assert!(!s.doc().unwrap().is_dirty());
@@ -193,11 +196,12 @@ fn reopen_as_curves_leaves_a_pdf_whose_fonts_are_installed_alone() {
     let id = text_ids(&s)[0];
     s.execute("select.set", &json!({"ids": [id]})).unwrap();
     let doc = s.doc().unwrap().doc.clone();
+    // Nothing would become curves: it isn't offered to be reopened.
+    assert!(s.doc().unwrap().reopen.is_none());
     let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
-    assert!(e.contains(NOTHING), "{e}");
+    assert!(e.contains(NOT_REOPENABLE), "{e}");
     let st = s.doc().unwrap();
     assert!(std::sync::Arc::ptr_eq(&st.doc, &doc), "the document is intact");
-    assert!(st.reopen.is_some(), "it can still be reopened later");
     assert_eq!(texts_and_paths(&s).0, 1);
 }
 
@@ -216,13 +220,13 @@ fn an_ai_read_from_its_editing_copy_has_nothing_to_turn_into_curves() {
         let r = s.execute("document.open", &p).unwrap();
         assert_eq!(r["outlinedFonts"], json!([]), "{extra}: {r}");
         assert_eq!(texts_and_paths(&s).0, 1, "the type stays type: {extra}: {r}");
-        // Reopening it with its missing fonts as curves would turn nothing into curves: refused,
-        // the document, its history and its reopen state as they were.
+        // Reopening it with its missing fonts as curves would turn nothing into curves: it can't
+        // be reopened, and the document and its history are as they were.
+        assert!(s.doc().unwrap().reopen.is_none(), "{extra}");
         let doc = s.doc().unwrap().doc.clone();
         let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
-        assert!(e.contains(NOTHING), "{extra}: {e}");
+        assert!(e.contains(NOT_REOPENABLE), "{extra}: {e}");
         assert!(std::sync::Arc::ptr_eq(&s.doc().unwrap().doc, &doc), "{extra}: the document is intact");
-        assert!(s.doc().unwrap().reopen.is_some(), "{extra}");
         let layers: Vec<_> = s.doc().unwrap().doc.layers.iter().map(|l| l.name.clone().unwrap_or_default()).collect();
         assert_eq!(layers, ["Art"], "the editing copy's layers: {extra}");
         // The preference at outlines reads it the same way.
@@ -233,5 +237,122 @@ fn an_ai_read_from_its_editing_copy_has_nothing_to_turn_into_curves() {
         let r = s.execute("document.open", &p).unwrap();
         assert_eq!(r["outlinedFonts"], json!([]), "{extra}: {r}");
         assert_eq!(texts_and_paths(&s).0, 1, "{extra}: {r}");
+    }
+}
+
+/// A page `w` × `h` pt with `text` in the Type 1 font `NoSuchFontAtAll`, which the file doesn't
+/// carry (no `FontFile` in a font descriptor).
+fn unembedded_font_pdf(text: &str) -> Vec<u8> {
+    let resources = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /NoSuchFontAtAll /Encoding /WinAnsiEncoding >> >>".to_string();
+    let content = format!("BT /F1 24 Tf 10 50 Td ({text}) Tj ET");
+    vectorcraft_testkit::pdf::pdf(&[PdfPage { resources, ..PdfPage::new(300.0, 200.0, &content) }], None)
+}
+
+#[test]
+fn a_pdf_whose_missing_font_is_not_in_the_file_cannot_be_reopened_as_curves() {
+    let path = written("unembedded", "plain.pdf", &unembedded_font_pdf("Plain"));
+    let mut s = Session::new();
+    let r = s.execute("document.open", &json!({"path": path})).unwrap();
+    assert!(r["warnings"].to_string().contains("fallback font"), "the font is missing here: {r}");
+    assert!(s.doc().unwrap().reopen.is_none(), "nothing in it would become curves");
+    let doc = s.doc().unwrap().doc.clone();
+    let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
+    assert!(e.contains(NOT_REOPENABLE), "{e}");
+    assert!(std::sync::Arc::ptr_eq(&s.doc().unwrap().doc, &doc), "the document is intact");
+}
+
+#[test]
+fn reopen_as_curves_ends_when_the_file_no_longer_has_text_to_turn_into_curves() {
+    let path = written("changed-on-disk", "missing.pdf", &missing_font_pdf(vec![page(300.0, 200.0, "Gagaku")], None));
+    let mut s = Session::new();
+    s.execute("document.open", &json!({"path": path})).unwrap();
+    assert!(s.doc().unwrap().reopen.is_some());
+    // The file is saved again elsewhere, now with a font that is installed here.
+    std::fs::write(&path, font_pdf(vec![page(300.0, 200.0, "Gagaku")], None, "SourceSans3-Regular", &source_sans())).unwrap();
+    let doc = s.doc().unwrap().doc.clone();
+    let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
+    assert!(e.contains(NOTHING), "{e}");
+    let st = s.doc().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&st.doc, &doc), "the document is intact");
+    // Asking again would get the same answer: it is no longer offered.
+    assert!(st.reopen.is_none());
+    let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
+    assert!(e.contains(NOT_REOPENABLE), "{e}");
+}
+
+#[test]
+fn revert_follows_pdf_missing_fonts() {
+    let path = written("revert", "missing.pdf", &missing_font_pdf(vec![page(300.0, 200.0, "Gagaku")], None));
+    let mut s = Session::new();
+    s.execute("prefs.set", &json!({"key": "pdfMissingFonts", "value": "outlines"})).unwrap();
+    s.execute("document.open", &json!({"path": path})).unwrap();
+    let opened = texts_and_paths(&s);
+    assert_eq!(opened.0, 0, "opened as curves");
+    assert!(opened.1 > 0);
+    // An edit, then File › Revert: the file read again as it opened, its missing font as curves.
+    let mut id = None;
+    s.doc().unwrap().doc.walk(|n| {
+        if id.is_none() && matches!(n.kind, NodeKind::Path { .. } | NodeKind::Compound { .. }) {
+            id = Some(n.id.0);
+        }
+    });
+    s.execute("object.move", &json!({"ids": [id.unwrap()], "dx": 10, "dy": 0})).unwrap();
+    assert!(s.doc().unwrap().is_dirty());
+    s.execute("file.revert", &json!({})).unwrap();
+    assert_eq!(texts_and_paths(&s), opened, "still curves");
+    assert!(!s.doc().unwrap().is_dirty());
+}
+
+/// Why a PDF that carries a `.ai`'s editing data opened from its PDF part: its missing fonts
+/// became curves.
+const LAYERS_LEFT_OUT: &str =
+    "this file's layers (its editing data) weren't read: its PDF part opened instead, with the text in its missing fonts as curves";
+
+/// A PDF saved with a `.ai`'s editing data (one layer, "Art", holding the story "Hi"), whose page
+/// draws "Gagaku" in the TrueType font `program` named `name`, which the file carries.
+fn pdf_with_editing_data(name: &str, program: &[u8]) -> Vec<u8> {
+    vectorcraft_testkit::ai::pdf_with_font(&crate::cmd::fileio::tests_aiimport::typed_data(), "Gagaku", name, program)
+}
+
+/// The names of the active document's layers.
+fn layer_names(s: &Session) -> Vec<String> {
+    s.doc().unwrap().doc.layers.iter().map(|l| l.name.clone().unwrap_or_default()).collect()
+}
+
+#[test]
+fn a_pdf_with_editing_data_opens_its_missing_fonts_as_curves() {
+    let path = written("editing-pdf", "client.pdf", &pdf_with_editing_data("SourceSans9-Regular", &vectorcraft_testkit::pdf::missing_font()));
+    let mut s = Session::new();
+    // As text: from its editing copy, as before.
+    let r = s.execute("document.open", &json!({"path": path})).unwrap();
+    assert_eq!(r["outlinedFonts"], json!([]), "{r}");
+    assert_eq!(layer_names(&s), ["Art"], "{r}");
+    assert_eq!(texts_and_paths(&s).0, 1, "{r}");
+    assert!(!r["warnings"].to_string().contains(LAYERS_LEFT_OUT), "{r}");
+    // With outlinesMissing, given or by the preference: its PDF part, the missing font as curves.
+    let curves = |s: &mut Session, p: Value| {
+        let r = s.execute("document.open", &p).unwrap();
+        assert_eq!(r["outlinedFonts"], json!(["Source Sans 9"]), "{p}: {r}");
+        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w == LAYERS_LEFT_OUT), "{p}: {r}");
+        assert_ne!(layer_names(s), ["Art"], "{p}: not its editing copy's layers");
+        let (texts, paths) = texts_and_paths(s);
+        assert_eq!(texts, 0, "{p}: {r}");
+        assert!(paths > 0, "{p}: the glyphs are curves");
+    };
+    curves(&mut s, json!({"path": path, "textAs": "outlinesMissing"}));
+    s.execute("prefs.set", &json!({"key": "pdfMissingFonts", "value": "outlines"})).unwrap();
+    curves(&mut s, json!({"path": path}));
+}
+
+#[test]
+fn a_pdf_with_editing_data_and_no_missing_font_reads_its_editing_copy() {
+    let path = written("editing-installed", "client.pdf", &pdf_with_editing_data("SourceSans3-Regular", &source_sans()));
+    let mut s = Session::new();
+    for text_as in ["outlinesMissing", "text"] {
+        let r = s.execute("document.open", &json!({"path": path, "textAs": text_as})).unwrap();
+        assert_eq!(r["outlinedFonts"], json!([]), "{text_as}: {r}");
+        assert_eq!(layer_names(&s), ["Art"], "{text_as}: {r}");
+        assert_eq!(texts_and_paths(&s).0, 1, "{text_as}: {r}");
+        assert!(!r["warnings"].to_string().contains(LAYERS_LEFT_OUT), "{text_as}: {r}");
     }
 }

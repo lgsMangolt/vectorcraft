@@ -141,8 +141,12 @@ pub fn offer(app: &mut VectorcraftApp, name: &str, bytes: &[u8], path: Option<St
         _ => return false,
     };
     app.ui.dialog_file = Some(DialogFile::new(bytes.to_vec()));
-    // A place's own `textAs`, else the one Preferences › PDF With Missing Fonts gives an open.
-    let text_as = fileio::with_missing_fonts_pref(&app.session.prefs, name, bytes, place.unwrap_or(&Value::Null));
+    // A place's own `textAs`, else Text (a place in curves would be an embedded copy, not a link);
+    // an open's, the one Preferences › PDF With Missing Fonts gives.
+    let text_as = match place {
+        Some(p) => p.clone(),
+        None => fileio::with_missing_fonts_pref(&app.session.prefs, name, bytes, &Value::Null),
+    };
     let text_as = text_as.get("textAs").and_then(Value::as_str).unwrap_or(TextAs::Text.id());
     let mut fields = json!({
         "mode": if place.is_some() { "place" } else { "open" },

@@ -33,6 +33,7 @@ impl<'p> Builder<'p> {
             families: None,
             missing_fonts: vec![],
             outlined_fonts: vec![],
+            outlinable_fonts: vec![],
             cid_text: HashMap::new(),
             font_chars: HashMap::new(),
             matched: HashMap::new(),
@@ -688,6 +689,17 @@ impl<'p> Builder<'p> {
     }
 
     fn font_name(&mut self, key: u128, o: &craft_pdf::interpret::font::OutlineGlyph) -> FontInfo {
+        let n = self.font_info(key, o);
+        // A font whose type keeps the file's glyphs is noted as it is (`type_glyph`).
+        if n.missing && !self.outlines_if_missing(key) && !self.missing_fonts.contains(&n.family) {
+            self.missing_fonts.push(n.family.clone());
+        }
+        n
+    }
+
+    /// [`Self::font_name`] without noting a missing family among the fonts shown in the fallback
+    /// font.
+    fn font_info(&mut self, key: u128, o: &craft_pdf::interpret::font::OutlineGlyph) -> FontInfo {
         if let Some(n) = self.font_names.get(&key) {
             return n.clone();
         }
@@ -706,10 +718,6 @@ impl<'p> Builder<'p> {
                 let families = self.families.get_or_insert_with(Families::available);
                 let (family, style, found) = families.resolve(&name, weight, italic);
                 let missing = !found && !family.is_empty();
-                // A font whose type keeps the file's glyphs is noted as it is (`type_glyph`).
-                if missing && !self.outlines_if_missing(key) && !self.missing_fonts.contains(&family) {
-                    self.missing_fonts.push(family.clone());
-                }
                 FontInfo { family, style, face: None, missing }
             }
             (None, None) => {
@@ -732,13 +740,20 @@ impl<'p> Builder<'p> {
     /// With `textAs: outlinesMissing`, does glyph `o` of font `key` keep the outline of the file's
     /// own glyph, its family not being available? The family is noted in `outlined_fonts`. Invisible
     /// text (`shows` false) draws nothing a stand-in could change: it stays type, its family noted
-    /// with the fonts shown in the fallback font.
+    /// with the fonts shown in the fallback font. In every mode, the family of shown type that
+    /// `outlinesMissing` turns (or would turn) into curves is noted in `outlinable_fonts`.
     fn outlined_as_missing(&mut self, key: u128, o: &craft_pdf::interpret::font::OutlineGlyph, shows: bool) -> bool {
-        if !self.outlines_if_missing(key) {
+        if !self.fonts.get(&key).is_some_and(|f| f.embedded) {
             return false;
         }
-        let info = self.font_name(key, o);
+        let info = self.font_info(key, o);
         if !info.missing {
+            return false;
+        }
+        if shows && !self.outlinable_fonts.contains(&info.family) {
+            self.outlinable_fonts.push(info.family.clone());
+        }
+        if self.text_as != TextAs::OutlinesMissing {
             return false;
         }
         let noted = if shows { &mut self.outlined_fonts } else { &mut self.missing_fonts };
@@ -761,11 +776,11 @@ impl<'p> Builder<'p> {
         stroke: Option<&StrokeProps>,
         overprint: bool,
     ) -> bool {
-        if self.text_as == TextAs::Outlines || self.nested > 0 {
+        if self.nested > 0 {
             return false;
         }
         let key = o.font_cache_key();
-        if self.outlined_as_missing(key, o, paint.is_some()) {
+        if self.outlined_as_missing(key, o, paint.is_some()) || self.text_as == TextAs::Outlines {
             return false;
         }
         let glyph = o.glyph_id().to_u32();

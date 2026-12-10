@@ -351,6 +351,56 @@ pub fn pdf_with_content(private: &[u8], page: &str, content: &str) -> Vec<u8> {
     with_private(private, page, "AIPDFPrivateData", "", content)
 }
 
+/// A PDF saved with the editing data `private`, as [`pdf`] writes it, whose 100 × 100 pt page (the
+/// page of [`typed_data_in`]) draws `text` in `/F1`, the TrueType font `program` named `name` that
+/// the file carries ([`crate::pdf::font_pdf`]).
+pub fn pdf_with_font(private: &[u8], text: &str, name: &str, program: &[u8]) -> Vec<u8> {
+    let (first, second) = private.split_at(private.len() / 2);
+    // After the font's dictionary, descriptor and program.
+    let at = crate::pdf::first_extra(1) + 3;
+    let entries = format!("/PieceInfo << /{PIECE} << /Private << /AIPDFPrivateData1 {at} 0 R /AIPDFPrivateData2 {} 0 R /NumBlock 2 >> >> >>", at + 1);
+    let page = crate::pdf::PdfPage { entries, ..crate::pdf::font_page(100.0, 100.0, text) };
+    crate::pdf::font_pdf_with_streams(vec![page], None, name, program, &[("", first), ("", second)])
+}
+
+/// Editing data with one layer, "Art", holding one left-aligned story, "Hi", 14 pt in the font
+/// `font`, anchored at the canvas centre (the template box's centre), as the editing data's text
+/// document gives it; not compressed.
+pub fn typed_data_in(font: &str) -> Vec<u8> {
+    let story = "<< /0 << /0 (Hi\r) /5 << /0 [ << /0 << /0 << /0 () /5 << /0 0 >> /6 0 >> >> /1 3 >> ] >> \
+                 /6 << /0 [ << /0 << /0 << /0 () /5 0 /6 << /0 0 /1 14.0 /53 << /99 /CAITextPaint /0 << /0 2 /1 [ 1.0 0.0 1.0 0.0 0.0 ] >> >> >> >> >> /1 3 >> ] >> >> \
+                 /1 << /0 [ << /0 0 >> ] /2 [ << /99 /PC /6 [ << /99 /F /0 << /0 [ 8191.5 8191.5 ] >> /6 [ << /99 /R /6 [ << /99 /R /6 [ << /99 /L /6 [ \
+                 << /99 /S /0 << /0 [ 0.0 0.0 ] >> /15 << /0 3 >> >> ] >> ] >> ] >> ] >> ] >> ] >> >>";
+    let document = format!(
+        "/0 << /1 << /0 [ << /0 << /0 << /0 ({font}) >> >> >> ] >> /8 << /0 [ << /0 << /0 [ 0 0 ] /2 << /2 [ 1 0 0 1 0 0 ] >> >> >> ] >> >>\n/1 << /1 [ {story} ] /2 << /1 12.0 >> >>\n"
+    );
+    let lines: Vec<String> = ascii85(document.as_bytes()).as_bytes().chunks(60).map(|c| format!("%{}", String::from_utf8_lossy(c))).collect();
+    let text = "/AI11Text :\n0 /FreeUndo ,\n0 /FrameIndex ,\n0 /StoryIndex ,\n2 /TextAntialiasing ,\n;\n";
+    format!(
+        "{PS_HEADER} \n%%BoundingBox: 0 0 100 100\n%%HiResBoundingBox: 0 0 100 100\n%AI3_Cropmarks: 0 0 100 100\n%AI3_TemplateBox: 50 50 50 50\n\
+         %AI5_NumLayers: 1\n{}%AI11_BeginTextDocument\n/AI11TextDocument : /ASCII85Decode ,\n{}\n%AI11_EndTextDocument\n%%Trailer\n",
+        layer("Art", text),
+        lines.join("\n")
+    )
+    .into_bytes()
+}
+
+/// `data` as ASCII85, up to the `~>`.
+pub fn ascii85(data: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in data.chunks(4) {
+        let mut x = chunk.iter().enumerate().fold(0u32, |v, (i, b)| v | u32::from(*b) << (24 - 8 * i));
+        let mut d = [0u8; 5];
+        for c in d.iter_mut().rev() {
+            *c = (x % 85) as u8 + b'!';
+            x /= 85;
+        }
+        out.extend(d.iter().take(chunk.len() + 1).map(|c| char::from(*c)));
+    }
+    out.push_str("~>");
+    out
+}
+
 /// The file of [`ai`] and [`pdf`], with `private` in the streams `{key}1` and `{key}2`, `entries`
 /// more in the page dictionary and `content` more in its content stream's dictionary.
 fn with_private(private: &[u8], page: &str, key: &str, entries: &str, content: &str) -> Vec<u8> {

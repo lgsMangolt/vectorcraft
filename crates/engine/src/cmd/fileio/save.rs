@@ -14,8 +14,8 @@ use vectorcraft_doc::Document;
 
 use super::super::{CommandSpec, Result, Session, always, bad, bool_or, clock_date, cmd, date_param, has_doc, str_param};
 use super::{
-    ARTBOARD_PARAMS, ArtboardPick, Encoded, Format, Loaded, encode_all, file_stem, format, format_for_name, load, read_file, with_compression_pref,
-    write_encoded,
+    ARTBOARD_PARAMS, ArtboardPick, Encoded, Format, LoadOptions, Loaded, encode_all, file_stem, format, format_for_name, load_with, read_file,
+    with_compression_pref, write_encoded,
 };
 use crate::{DocState, Prefs};
 
@@ -1012,11 +1012,16 @@ fn can_revert(s: &Session) -> std::result::Result<(), String> {
 }
 
 /// File → Revert: read and decode the saved file first (on any failure the document is left as it
-/// is), then replace the document in its tab.
+/// is), with Preferences › File Handling › PDF With Missing Fonts as `document.open` reads it
+/// ([`super::with_missing_fonts_pref`]: a PDF opened as curves by it reverts as curves), then
+/// replace the document in its tab.
 fn revert(s: &mut Session, _: &Value) -> Result<Value> {
+    const C: &str = "file.revert";
     let index = s.active_index().ok_or(crate::EngineError::NoDocument)?;
-    let path = s.doc()?.path.clone().ok_or_else(|| bad("file.revert", "the document has never been saved"))?;
-    let Loaded { mut doc, .. } = load(&path, &read_file(&path)?)?.with_grid_prefs(&s.prefs);
+    let path = s.doc()?.path.clone().ok_or_else(|| bad(C, "the document has never been saved"))?;
+    let bytes = read_file(&path)?;
+    let opts = LoadOptions::from_params(C, &super::with_missing_fonts_pref(&s.prefs, &path, &bytes, &Value::Null))?;
+    let Loaded { mut doc, .. } = load_with(&path, &bytes, &opts)?.with_grid_prefs(&s.prefs);
     doc.template = false;
     // Back to the saved file: its recovery copy has nothing left to recover.
     let uid = s.doc()?.uid;

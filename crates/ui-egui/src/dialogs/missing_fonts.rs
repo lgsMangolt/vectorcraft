@@ -6,11 +6,11 @@
 //! separate threads), and Add Fonts copies the files the user chooses into VectorCraft's own Fonts
 //! folder (`text.addFontFiles`). Type › Find Font's Find in Folder… opens it too
 //! (`ui.findFontsInFolder`), and so does `ui.missingFontsDialog`. A PDF, `.ai` or `.ait` just
-//! opened from disk with its text as text, with Preferences › File Handling › PDF With Missing Fonts
-//! at Ask, is first offered Open as Curves (`file.reopenAsCurves`, which reads it again with the
-//! text in its missing fonts that it carries as curves) and Keep as Text, with Remember my choice
-//! (the preference takes the choice first). The fonts still missing then stay listed; with none
-//! left, the dialog closes.
+//! opened from disk with its text as text and text in a missing font that it carries, not edited
+//! since, with Preferences › File Handling › PDF With Missing Fonts at Ask, is first offered Open
+//! as Curves (`file.reopenAsCurves`, which reads it again with that text as curves) and Keep as
+//! Text, with Remember my choice (the preference takes the choice first). The fonts still missing
+//! then stay listed; with none left, the dialog closes.
 //!
 //! Fields: `document` (the document's uid), `fonts` (`text.missingFonts`'s rows),
 //! `fontsNextToDocument` (or empty), `state` (empty, `searching`, `done`, `stopped` or `failed`),
@@ -86,12 +86,22 @@ fn dialog_for(app: &VectorcraftApp, uid: u64) -> Option<Dialog> {
     Some(Dialog::new(KIND, fields))
 }
 
-/// Does the dialog of `st` offer Open as Curves: a PDF, `.ai` or `.ait` just opened from disk
-/// (`file.reopenAsCurves` can read it again) with its text as text, and Preferences › File
-/// Handling › PDF With Missing Fonts at Ask?
+/// Does the dialog of `st` offer Open as Curves: a PDF, `.ai` or `.ait` just opened from disk with
+/// its text as text and text in a missing font it carries (`file.reopenAsCurves` can read it again
+/// with that text as curves), not edited since, and Preferences › File Handling › PDF With Missing
+/// Fonts at Ask?
 fn offers_curves(prefs: &vectorcraft_engine::Prefs, st: &vectorcraft_engine::DocState) -> bool {
     let as_text = |r: &vectorcraft_engine::Reopen| r.params.get("textAs").and_then(Value::as_str).is_none_or(|t| t == "text");
-    prefs.pdf_missing_fonts == "ask" && st.reopen.as_ref().is_some_and(as_text)
+    prefs.pdf_missing_fonts == "ask" && st.reopen.as_ref().is_some_and(|r| as_text(r) && st.same_content(&r.doc))
+}
+
+/// After the choice `d` offered failed: can the dialog's document no longer be reopened as curves
+/// (closed, or `file.reopenAsCurves` refused it for good, such as when nothing in the file would
+/// become curves any more)? Then asking again would fail again, and the choice goes. A document
+/// edited since it opened can be again once the edits are undone: the choice stays.
+fn refused_for_good(app: &VectorcraftApp, d: &Dialog) -> bool {
+    let uid = d.fields.get("document").and_then(Value::as_u64);
+    app.session.documents().iter().find(|doc| Some(doc.uid) == uid).is_none_or(|doc| doc.reopen.is_none())
 }
 
 /// Open as Curves (`curves`) or Keep as Text, the choice the dialog `d` offers. With Remember my
@@ -360,12 +370,18 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
             act = Some(Act::Add);
         }
     }
-    // The choice, once the dialog is drawn: an error leaves it on show.
+    // The choice, once the dialog is drawn: an error leaves it on show (without the choice when it
+    // would fail again).
     if let Some(curves) = answer {
         match choose(app, d, curves) {
             Ok(Some(next)) => *d = next,
             Ok(None) => return true,
-            Err(e) => app.status(e),
+            Err(e) => {
+                if refused_for_good(app, d) {
+                    d.fields.insert("curves".into(), json!(false));
+                }
+                app.status(e);
+            }
         }
         return false;
     }
@@ -479,7 +495,8 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
 }
 
 /// Confirming with `answer` (`curves` or `text`): the choice the buttons make ([`choose`]). The
-/// answer is tried once: one that fails leaves the dialog without it.
+/// answer is tried once: one that fails leaves the dialog without it, its error on the status line,
+/// and without the choice when it would fail again ([`refused_for_good`]).
 fn confirm_answer(app: &mut VectorcraftApp, d: &Dialog, answer: &Value) -> Result<Value, String> {
     if let Some(open) = app.ui.dialog.as_mut().filter(|open| open.kind == KIND) {
         open.fields.remove("answer");
@@ -489,8 +506,21 @@ fn confirm_answer(app: &mut VectorcraftApp, d: &Dialog, answer: &Value) -> Resul
         Some("text") => false,
         _ => return Err("answer must be curves or text".into()),
     };
-    app.ui.dialog = choose(app, d, curves)?;
-    Ok(Value::Null)
+    match choose(app, d, curves) {
+        Ok(next) => {
+            app.ui.dialog = next;
+            Ok(Value::Null)
+        }
+        Err(e) => {
+            if refused_for_good(app, d)
+                && let Some(open) = app.ui.dialog.as_mut().filter(|open| open.kind == KIND)
+            {
+                open.fields.insert("curves".into(), json!(false));
+            }
+            app.status(e.clone());
+            Err(e)
+        }
+    }
 }
 
 /// Add Fonts: copy the chosen files into VectorCraft's Fonts folder and close.
