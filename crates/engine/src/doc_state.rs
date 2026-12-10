@@ -109,9 +109,12 @@ pub struct Reopen {
     /// The `document.open` params it was read with, its `path` among them and never `dataBase64`.
     /// A `password` stays here, in memory: it is never written to a file or a recovery copy.
     pub params: Value,
-    /// The document's revision right after it opened: any change since (an edit, a selection)
-    /// moves it.
-    pub revision: u64,
+    /// The document as it opened (the same `Arc` the state held right after the open). The
+    /// reopen is refused once the document no longer has its content
+    /// ([`DocState::same_content`], as [`DocState::is_dirty`] tests): an edit counts, a
+    /// selection, view or other change that is not an edit to save does not, and undoing back to
+    /// it counts as unchanged.
+    pub doc: Arc<Document>,
 }
 
 static NEXT_DOC_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

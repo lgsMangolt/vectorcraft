@@ -716,7 +716,7 @@ fn open_loaded(
     st.converted = converted;
     st.imported_from = source_path;
     st.import_losses = losses;
-    st.reopen = reopen.map(|params| Reopen { params, revision: st.revision });
+    st.reopen = reopen.map(|params| Reopen { params, doc: st.doc.clone() });
     let opened = &s.documents()[index];
     let (title, file_info_title) = (opened.title(), opened.doc.title.clone());
     Ok(super::merge(
@@ -742,13 +742,14 @@ const CHANGED_SINCE_OPENED: &str = "the document changed since it opened: undo t
 /// again, from its path with the params it was opened with (pages, box, password…) and
 /// `textAs: outlinesMissing`, and put it in the document's place in the same tab, as File › Revert
 /// does → `{outlinedFonts, warnings}`. Refused for any other document, and once the document
-/// changed since it opened; when the file can't be read, the document is left as it is.
+/// was edited since it opened (a selection or view change doesn't count, and undoing the edits
+/// makes it as opened again); when the file can't be read, the document is left as it is.
 pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
     const C: &str = "file.reopenAsCurves";
     let index = s.active_index().ok_or(EngineError::NoDocument)?;
     let st = s.doc()?;
     let reopen = st.reopen.as_ref().ok_or_else(|| bad(C, NOT_REOPENABLE))?;
-    if st.revision != reopen.revision {
+    if !st.same_content(&reopen.doc) {
         return Err(bad(C, CHANGED_SINCE_OPENED));
     }
     let mut params = reopen.params.as_object().cloned().ok_or_else(|| bad(C, NOT_REOPENABLE))?;

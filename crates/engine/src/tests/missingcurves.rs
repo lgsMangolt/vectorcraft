@@ -178,6 +178,29 @@ fn reopen_as_curves_refuses_after_an_edit_and_for_other_files() {
 }
 
 #[test]
+fn reopen_as_curves_still_works_after_a_selection_or_an_undone_edit() {
+    let pdf = missing_font_pdf(vec![page(300.0, 200.0, "Gagaku")], None);
+    let path = written("selection", "missing.pdf", &pdf);
+    // Only the selection changed: not an edit.
+    let mut s = Session::new();
+    s.execute("document.open", &json!({"path": path})).unwrap();
+    s.execute("select.all", &json!({})).unwrap();
+    s.execute("select.none", &json!({})).unwrap();
+    let r = s.execute("file.reopenAsCurves", &json!({})).unwrap();
+    assert_eq!(r["outlinedFonts"], json!(["Source Sans 9"]));
+    assert_eq!(texts_and_paths(&s).0, 0);
+    // An edit undone: the document is as it opened again.
+    let mut s = Session::new();
+    s.execute("document.open", &json!({"path": path})).unwrap();
+    let id = text_ids(&s)[0];
+    s.execute("object.move", &json!({"ids": [id], "dx": 10, "dy": 0})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    let r = s.execute("file.reopenAsCurves", &json!({})).unwrap();
+    assert_eq!(r["outlinedFonts"], json!(["Source Sans 9"]));
+    assert_eq!(texts_and_paths(&s).0, 0);
+}
+
+#[test]
 fn an_ai_read_from_its_editing_copy_has_nothing_to_turn_into_curves() {
     // A `.ai` whose page draws nothing and whose editing copy holds one story, "Hi": it opens from
     // its editing copy (its layers alone; with cropTo media, the copy alone in place of the page).
