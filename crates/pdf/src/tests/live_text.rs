@@ -6,6 +6,7 @@ use krilla::page::PageSettings;
 use krilla::text::{Font, TextDirection};
 use kurbo::Shape;
 use vectorcraft_doc::{Document, NodeKind, TextObject};
+use vectorcraft_testkit::pdf::{PdfPage, pdf_with};
 
 use crate::*;
 
@@ -325,6 +326,8 @@ fn outlined_text_in_a_missing_font_keeps_the_embedded_glyphs() {
     let outlined = |bytes: &[u8]| {
         let r = import_with_report(bytes, &ImportOptions { text_as: TextAs::Outlines, ..Default::default() }).unwrap();
         assert!(texts(&r.document).is_empty());
+        // Outlines turns every font into curves: none is named as turned for being missing.
+        assert!(r.outlined_fonts.is_empty(), "{:?}", r.outlined_fonts);
         outlines(&r.document)
     };
     let missing = outlined(&one_line_pdf(uninstalled_serif(), "Serif Hamburg"));
@@ -360,7 +363,68 @@ fn text_in_a_missing_font_stays_live_type() {
         let family = t[0].first_style().font_family.clone();
         assert_eq!(family, "Source Sans 9");
         assert!(r.warnings.iter().any(|w| w.contains(family.as_str()) && w.contains("fallback font")), "{:?}", r.warnings);
+        assert!(r.outlined_fonts.is_empty(), "{:?}", r.outlined_fonts);
     }
+}
+
+/// A page with `text_a` in `font_a` and `text_b` in `font_b` (24 pt, at 20, 50 and 20, 120).
+fn two_line_pdf(font_a: Vec<u8>, text_a: &str, font_b: Vec<u8>, text_b: &str) -> Vec<u8> {
+    let mut pdf = krilla::Document::new();
+    let mut page = pdf.start_page_with(PageSettings::from_wh(300.0, 200.0).unwrap());
+    let mut s = page.surface();
+    for (font, text, y) in [(font_a, text_a, 50.0), (font_b, text_b, 120.0)] {
+        s.draw_text(KPoint::from_xy(20.0, y), Font::new(font.into(), 0).unwrap(), 24.0, text, false, TextDirection::Auto);
+    }
+    s.finish();
+    page.finish();
+    pdf.finish().unwrap()
+}
+
+/// A page with `text` (24 pt, at 10, 50 from the bottom) in the simple Type 1 font `base_font`,
+/// which the file doesn't carry (no `FontFile` in a font descriptor).
+fn unembedded_font_pdf(base_font: &str, text: &str) -> Vec<u8> {
+    let resources = format!("/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /{base_font} /Encoding /WinAnsiEncoding >> >>");
+    let content = format!("BT /F1 24 Tf 10 50 Td ({text}) Tj ET");
+    let page = PdfPage { resources, ..PdfPage::new(300.0, 200.0, &content) };
+    pdf_with(&[page], &[], None)
+}
+
+#[test]
+fn outlines_missing_turns_only_the_missing_font_into_curves() {
+    // One page with two lines: one in an installed font, the other in a missing one (embedded).
+    let bytes = two_line_pdf(SOURCE_SERIF.to_vec(), "Installed", uninstalled_serif(), "Serif Hamburg");
+    let r = import_with_report(&bytes, &ImportOptions { text_as: TextAs::OutlinesMissing, ..Default::default() }).unwrap();
+    let t = texts(&r.document);
+    assert_eq!(t.iter().map(|t| t.plain_text()).collect::<Vec<_>>(), vec!["Installed"]);
+    let drawn = outlines(&r.document).bounding_box();
+    let alone =
+        import_with_report(&one_line_pdf(uninstalled_serif(), "Serif Hamburg"), &ImportOptions { text_as: TextAs::Outlines, ..Default::default() })
+            .unwrap();
+    let want = outlines(&alone.document).bounding_box();
+    assert!((drawn.width() - want.width()).abs() < 0.01, "the file's own glyphs: {drawn:?} vs {want:?}");
+    assert_eq!(r.outlined_fonts.len(), 1);
+    assert!(!r.warnings.iter().any(|w| w.contains("fallback font")), "{:?}", r.warnings);
+}
+
+#[test]
+fn outlines_missing_names_a_font_once_however_many_runs_use_it() {
+    let bytes = two_line_pdf(uninstalled_font(), "Gagaku", uninstalled_font(), "Bunraku");
+    let r = import_with_report(&bytes, &ImportOptions { text_as: TextAs::OutlinesMissing, ..Default::default() }).unwrap();
+    assert!(texts(&r.document).is_empty());
+    assert_eq!(r.outlined_fonts, vec!["Source Sans 9".to_string()]);
+}
+
+#[test]
+fn outlines_missing_keeps_text_whose_font_is_not_in_the_file() {
+    // A hand-written PDF: /Type1 /BaseFont /NoSuchFontAtAll, without FontFile.
+    let r = import_with_report(
+        &unembedded_font_pdf("NoSuchFontAtAll", "Plain"),
+        &ImportOptions { text_as: TextAs::OutlinesMissing, ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(texts(&r.document).len(), 1);
+    assert!(r.outlined_fonts.is_empty());
+    assert!(r.warnings.iter().any(|w| w.contains("fallback font")), "{:?}", r.warnings);
 }
 
 #[test]

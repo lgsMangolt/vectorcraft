@@ -32,6 +32,7 @@ impl<'p> Builder<'p> {
             font_names: HashMap::new(),
             families: None,
             missing_fonts: vec![],
+            outlined_fonts: vec![],
             cid_text: HashMap::new(),
             font_chars: HashMap::new(),
             matched: HashMap::new(),
@@ -700,27 +701,57 @@ impl<'p> Builder<'p> {
         });
         let installed = ps.as_deref().and_then(|ps| vectorcraft_text::FontDb::global().find_postscript(ps));
         let n = match (installed, name) {
-            (Some(face), _) => FontInfo { family: face.family.clone(), style: face.style.clone(), face: Some(face) },
+            (Some(face), _) => FontInfo { family: face.family.clone(), style: face.style.clone(), face: Some(face), missing: false },
             (None, Some(name)) => {
                 let families = self.families.get_or_insert_with(Families::available);
                 let (family, style, found) = families.resolve(&name, weight, italic);
-                if !found && !family.is_empty() && !self.missing_fonts.contains(&family) {
+                let missing = !found && !family.is_empty();
+                // A font whose type keeps the file's glyphs is noted as it is (`type_glyph`).
+                if missing && !self.outlines_if_missing(key) && !self.missing_fonts.contains(&family) {
                     self.missing_fonts.push(family.clone());
                 }
-                FontInfo { family, style, face: None }
+                FontInfo { family, style, face: None, missing }
             }
             (None, None) => {
                 let d = vectorcraft_doc::CharStyle::default();
-                FontInfo { family: d.font_family, style: d.font_style, face: None }
+                FontInfo { family: d.font_family, style: d.font_style, face: None, missing: false }
             }
         };
         self.font_names.insert(key, n.clone());
         n
     }
 
+    /// Does type in font `key` keep its outlines when its family isn't available: `textAs:
+    /// outlinesMissing`, and the file carries the font's program (`FontFile`, `FontFile2` or
+    /// `FontFile3` in its descriptor, as the page's scan noted it), not a stand-in the reader
+    /// draws it with.
+    fn outlines_if_missing(&self, key: u128) -> bool {
+        self.text_as == TextAs::OutlinesMissing && self.fonts.get(&key).is_some_and(|f| f.embedded)
+    }
+
+    /// With `textAs: outlinesMissing`, does glyph `o` of font `key` keep the outline of the file's
+    /// own glyph, its family not being available? The family is noted in `outlined_fonts`. Invisible
+    /// text (`shows` false) draws nothing a stand-in could change: it stays type, its family noted
+    /// with the fonts shown in the fallback font.
+    fn outlined_as_missing(&mut self, key: u128, o: &craft_pdf::interpret::font::OutlineGlyph, shows: bool) -> bool {
+        if !self.outlines_if_missing(key) {
+            return false;
+        }
+        let info = self.font_name(key, o);
+        if !info.missing {
+            return false;
+        }
+        let noted = if shows { &mut self.outlined_fonts } else { &mut self.missing_fonts };
+        if !noted.contains(&info.family) {
+            noted.push(info.family);
+        }
+        shows
+    }
+
     /// Glyph `o` as type: added to the line being gathered (or starting one). `false`: it keeps
-    /// its outline (no Unicode text, mirrored, or not type mode). No `paint`: invisible text,
-    /// type with neither fill nor stroke.
+    /// its outline (no Unicode text, mirrored, not type mode, or with `textAs: outlinesMissing` a
+    /// font that isn't available but the file carries). No `paint`: invisible text, type with
+    /// neither fill nor stroke.
     pub(super) fn type_glyph(
         &mut self,
         o: &craft_pdf::interpret::font::OutlineGlyph,
@@ -730,10 +761,13 @@ impl<'p> Builder<'p> {
         stroke: Option<&StrokeProps>,
         overprint: bool,
     ) -> bool {
-        if self.text_as != TextAs::Text || self.nested > 0 {
+        if self.text_as == TextAs::Outlines || self.nested > 0 {
             return false;
         }
         let key = o.font_cache_key();
+        if self.outlined_as_missing(key, o, paint.is_some()) {
+            return false;
+        }
         let glyph = o.glyph_id().to_u32();
         let (unicode, from_cid) = match o.as_unicode().filter(|u| !replacement(u)) {
             Some(u) => (Some(u), false),
@@ -799,7 +833,7 @@ impl<'p> Builder<'p> {
                 self.warn(UNMATCHED_GLYPHS_NOTE);
                 return false;
             };
-            info = FontInfo { family: f.family.clone(), style: f.style.clone(), face: Some(f) };
+            info = FontInfo { family: f.family.clone(), style: f.style.clone(), face: Some(f), missing: false };
         }
         // A version of the family and style that the two alone don't resolve to: the type names it.
         // Kept per font once its face is decided (until then each glyph asks).

@@ -173,6 +173,10 @@ settings::choice! {
         Text = "text", "Text";
         /// Paths of the glyphs' outlines (looks the same without the fonts).
         Outlines = "outlines", "Outlines";
+        /// As `Text`, except type in a font that isn't available but whose glyphs the file
+        /// carries: that keeps the outlines of the file's own glyphs (a font the file doesn't
+        /// carry stays type, in the fallback font). [`ImportReport::outlined_fonts`] names them.
+        OutlinesMissing = "outlinesMissing", "Outlines for Missing Fonts";
     } default Text
 }
 
@@ -206,6 +210,9 @@ pub struct ImportReport {
     /// reader applies to that page (1 for a page without one). The page came in at its size in
     /// points, its numbers times this.
     pub user_unit: f64,
+    /// The families of the fonts whose type came in as outlines because they aren't available
+    /// ([`TextAs::OutlinesMissing`]), each once, in the order they were met.
+    pub outlined_fonts: Vec<String>,
 }
 
 /// Result of an export with non-fatal warnings (features approximated or dropped).

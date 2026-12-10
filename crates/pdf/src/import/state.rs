@@ -95,6 +95,9 @@ pub(super) struct Builder<'p> {
     pub(super) font_names: HashMap<u128, FontInfo>,
     pub(super) families: Option<Families>,
     pub(super) missing_fonts: Vec<String>,
+    /// The families whose type keeps its outlines because they aren't available
+    /// ([`TextAs::OutlinesMissing`]), each once.
+    pub(super) outlined_fonts: Vec<String>,
     /// Font (cache key) → its characters by glyph, for CID-keyed fonts embedded without a
     /// ToUnicode map.
     pub(super) cid_text: HashMap<u128, Option<Arc<CidText>>>,

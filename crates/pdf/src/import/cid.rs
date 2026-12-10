@@ -222,4 +222,6 @@ pub(super) struct FontInfo {
     pub(super) style: String,
     /// The installed face of its PostScript name.
     pub(super) face: Option<Arc<vectorcraft_text::FontFace>>,
+    /// Its family isn't available: the fallback font draws its type.
+    pub(super) missing: bool,
 }
