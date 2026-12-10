@@ -6409,3 +6409,5 @@ swatch	Yellow Green	Verde-amarelado
 	Spike	Pico
 	Skip Spaces	Ignorar espaços
 @msg	The art is too large to copy as a picture: other apps get no PNG of it	A arte é grande demais para ser copiada como imagem: outros aplicativos não recebem um PNG dela
+	Imposition {columns} × {rows}, {sheets} sheets: the preview shows slot 1 only	Imposição {columns} × {rows}, {sheets} folha(s): a miniatura mostra só a casa 1
+	Imposition: Most That Fits	Imposição: Máximo que Cabe
