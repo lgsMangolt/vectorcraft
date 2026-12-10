@@ -5,52 +5,9 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use vectorcraft_doc::NodeKind;
-use vectorcraft_testkit::pdf::{PdfPage, first_extra, pdf_with_streams};
+use vectorcraft_testkit::pdf::{PdfPage, font_page as page, font_pdf, missing_font_pdf, source_sans};
 
 use crate::*;
-
-const SOURCE_SANS: &[u8] = include_bytes!("../../../../assets/fonts/SourceSans3-Regular.ttf");
-
-/// Source Sans 3 renamed `SourceSans9-Regular`, family Source Sans 9: a font no machine has
-/// installed.
-fn missing_font() -> Vec<u8> {
-    let (from, to) = (b"SourceSans3-Regular".as_slice(), b"SourceSans9-Regular".as_slice());
-    let mut bytes = SOURCE_SANS.to_vec();
-    let mut i = 0;
-    while let Some(at) = bytes[i..].windows(from.len()).position(|w| w == from) {
-        bytes[i + at..i + at + from.len()].copy_from_slice(to);
-        i += at + from.len();
-    }
-    bytes
-}
-
-/// A PDF of `pages`, whose content draws with `/F1`: Source Sans 9 ([`missing_font`]), a
-/// TrueType font the file carries; encrypted with `password` when given.
-fn missing_font_pdf(pages: Vec<PdfPage>, password: Option<&str>) -> Vec<u8> {
-    font_pdf(pages, password, "SourceSans9-Regular", &missing_font())
-}
-
-/// A PDF of `pages`, whose content draws with `/F1`: the TrueType font `program` named `name`,
-/// which the file carries; encrypted with `password` when given.
-fn font_pdf(mut pages: Vec<PdfPage>, password: Option<&str>, name: &str, program: &[u8]) -> Vec<u8> {
-    let font = first_extra(pages.len());
-    for p in &mut pages {
-        p.resources = format!("/Font << /F1 {font} 0 R >>");
-    }
-    let dict = format!("<< /Type /Font /Subtype /TrueType /BaseFont /{name} /Encoding /WinAnsiEncoding /FontDescriptor {} 0 R >>", font + 1);
-    let descriptor = format!(
-        "<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [-500 -300 1500 1000] /ItalicAngle 0 \
-         /Ascent 1024 /Descent -400 /CapHeight 660 /StemV 80 /FontFile2 {} 0 R >>",
-        font + 2
-    );
-    let length1 = format!("/Length1 {} ", program.len());
-    pdf_with_streams(&pages, &[&dict, &descriptor], &[(&length1, program)], password)
-}
-
-/// A page `w` × `h` pt with `text` in the missing font, 24 pt, at 20, 50.
-fn page(w: f64, h: f64, text: &str) -> PdfPage {
-    PdfPage::new(w, h, &format!("BT /F1 24 Tf 20 50 Td ({text}) Tj ET"))
-}
 
 /// `bytes` written as `name` in a folder of this test's own → its path.
 fn written(tag: &str, name: &str, bytes: &[u8]) -> String {
@@ -227,7 +184,7 @@ fn reopen_as_curves_ends_once_the_document_is_saved() {
 #[test]
 fn reopen_as_curves_leaves_a_pdf_whose_fonts_are_installed_alone() {
     // Source Sans 3 under its own name: the font is available here, so nothing becomes curves.
-    let pdf = font_pdf(vec![page(300.0, 200.0, "Gagaku")], None, "SourceSans3-Regular", SOURCE_SANS);
+    let pdf = font_pdf(vec![page(300.0, 200.0, "Gagaku")], None, "SourceSans3-Regular", &source_sans());
     let path = written("installed", "installed.pdf", &pdf);
     let mut s = Session::new();
     let r = s.execute("document.open", &json!({"path": path})).unwrap();

@@ -1,8 +1,12 @@
 //! The Import PDF dialog: opening or placing a multi-page or password-protected PDF (or `.ai`)
-//! asks which pages (a preview with page navigation), the box to crop to and the password.
+//! asks which pages (a preview with page navigation), the box to crop to, what the text becomes
+//! and the password.
 //!
 //! Fields: `mode` (`open` | `place`), `name`, `path?`, `pageCount`, `page` (the page shown, and the
-//! one placed; 1-based), `allPages` and `range` (open), `cropTo` and `password`. `__locked` is set
+//! one placed; 1-based), `allPages` and `range` (open), `cropTo`, `textAs` (`text`,
+//! `outlinesMissing` or `outlines`: `document.open`'s; it starts at `outlinesMissing` when
+//! Preferences › File Handling › PDF With Missing Fonts is Open as Curves, else at `text`, or at
+//! the `textAs` a place gives) and `password`. `__locked` is set
 //! until the password is accepted: OK then unlocks the file. `__place` keeps the other `file.place`
 //! params (Link, Template, `at`…). The file's bytes stay out of the fields, in
 //! [`crate::state::UiState::dialog_file`].
@@ -12,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 use vectorcraft_engine::cmd::fileio;
-use vectorcraft_pdf::{Choice, CropTo, PdfError};
+use vectorcraft_pdf::{Choice, CropTo, PdfError, TextAs};
 
 use super::DialogSpec;
 use crate::state::Dialog;
@@ -27,6 +31,10 @@ pub(super) const SPEC: DialogSpec =
 /// The longest side of the page preview (pt).
 const PREVIEW: f32 = 200.0;
 const LABEL_WIDTH: f32 = 70.0;
+/// The width of the Crop To and Text menus.
+const MENU_WIDTH: f32 = 170.0;
+/// What the Text menu offers, in its order.
+const TEXT_AS: [TextAs; 3] = [TextAs::Text, TextAs::OutlinesMissing, TextAs::Outlines];
 
 /// The file an import dialog reads (Import PDF, DXF Import Options).
 #[derive(Debug)]
@@ -133,6 +141,9 @@ pub fn offer(app: &mut VectorcraftApp, name: &str, bytes: &[u8], path: Option<St
         _ => return false,
     };
     app.ui.dialog_file = Some(DialogFile::new(bytes.to_vec()));
+    // A place's own `textAs`, else the one Preferences › PDF With Missing Fonts gives an open.
+    let text_as = fileio::with_missing_fonts_pref(&app.session.prefs, name, bytes, place.unwrap_or(&Value::Null));
+    let text_as = text_as.get("textAs").and_then(Value::as_str).unwrap_or(TextAs::Text.id());
     let mut fields = json!({
         "mode": if place.is_some() { "place" } else { "open" },
         "name": name,
@@ -141,6 +152,7 @@ pub fn offer(app: &mut VectorcraftApp, name: &str, bytes: &[u8], path: Option<St
         "allPages": true,
         "range": "",
         "cropTo": CropTo::default().id(),
+        "textAs": text_as,
         "password": "",
         "__locked": locked,
     });
@@ -148,7 +160,7 @@ pub fn offer(app: &mut VectorcraftApp, name: &str, bytes: &[u8], path: Option<St
         fields["path"] = json!(p);
     }
     if let Some(p) = place {
-        fields["__place"] = other_place_params(p, &["page", "crop", "password"]);
+        fields["__place"] = other_place_params(p, &["page", "crop", "password", "textAs"]);
     }
     app.ui.dialog = Some(Dialog::new(KIND, fields));
     true
@@ -177,6 +189,17 @@ fn crop(d: &Dialog) -> CropTo {
     CropTo::IDS.iter().position(|id| *id == d.str("cropTo")).and_then(|i| CropTo::ALL.get(i).copied()).unwrap_or_default()
 }
 
+/// What the text becomes; `None` for a value the Text menu doesn't offer.
+fn text_as(d: &Dialog) -> Option<TextAs> {
+    let id = d.str("textAs");
+    TEXT_AS.into_iter().find(|t| t.id() == id)
+}
+
+/// The Text menu's labels, in [`TEXT_AS`]'s order.
+fn text_as_labels() -> [&'static str; 3] {
+    [tl!("Keep as Text"), tl!("Curves for Missing Fonts"), tl!("All as Curves")]
+}
+
 fn password(d: &Dialog) -> Option<String> {
     Some(d.str("password")).filter(|p| !p.is_empty())
 }
@@ -201,12 +224,13 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
         let mut p = with_file(d.fields.get("__place"), &d, &file);
         p["page"] = json!(page(&d));
         p["crop"] = json!(crop(&d).id());
+        p["textAs"] = json!(d.str("textAs"));
         if let Some(pw) = password(&d) {
             p["password"] = json!(pw);
         }
         crate::place::run_for_user(app, &p).map(|_| ())
     } else {
-        let mut p = json!({"cropTo": crop(&d).id(), "password": password(&d)});
+        let mut p = json!({"cropTo": crop(&d).id(), "textAs": d.str("textAs"), "password": password(&d)});
         let range = d.str("range");
         if !d.bool("allPages") && !range.trim().is_empty() {
             p["pages"] = json!(range);
@@ -267,12 +291,14 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
         ui.add_space(14.0);
         ui.vertical(|ui| {
             widgets::label_row(ui, tl!("Crop To"), LABEL_WIDTH, |ui| {
-                if let Some(i) = widgets::dropdown(ui, "pdf-crop", crop(d).label(), CropTo::LABELS, 130.0)
+                if let Some(i) = widgets::dropdown(ui, "pdf-crop", crop(d).label(), CropTo::LABELS, MENU_WIDTH)
                     && let Some(id) = CropTo::IDS.get(i)
                 {
                     d.fields.insert("cropTo".into(), json!(id));
                 }
             });
+            ui.add_space(4.0);
+            text_row(ui, d);
             if d.str("mode") != "place" {
                 ui.add_space(10.0);
                 ui.label(egui::RichText::new(tl!("Pages")).color(t.text));
@@ -296,6 +322,21 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
     false
 }
 
+/// Text: what the text becomes (field `textAs`).
+fn text_row(ui: &mut egui::Ui, d: &mut Dialog) {
+    widgets::label_row(ui, tl!("Text"), LABEL_WIDTH, |ui| {
+        let labels = text_as_labels();
+        // A value the menu doesn't offer shows as it is (OK then says so).
+        let id = d.str("textAs");
+        let current = TEXT_AS.iter().position(|t| t.id() == id).and_then(|i| labels.get(i).copied()).unwrap_or(id.as_str());
+        if let Some(i) = widgets::dropdown(ui, "pdf-text-as", current, &labels, MENU_WIDTH)
+            && let Some(t) = TEXT_AS.get(i)
+        {
+            d.fields.insert("textAs".into(), json!(t.id()));
+        }
+    });
+}
+
 fn password_row(ui: &mut egui::Ui, d: &mut Dialog) {
     widgets::label_row(ui, tl!("Password"), LABEL_WIDTH, |ui| {
         let mut s = d.str("password");
@@ -309,12 +350,14 @@ fn password_row(ui: &mut egui::Ui, d: &mut Dialog) {
     });
 }
 
-/// Page `page` (1-based) cropped as the dialog says, rendered once per file, page and box.
+/// Page `page` (1-based) cropped and with its text as the dialog says, rendered once per file,
+/// page, box and text choice.
 fn preview(app: &mut VectorcraftApp, ctx: &egui::Context, d: &Dialog, page: usize) -> Option<egui::TextureHandle> {
     let file = app.ui.dialog_file.clone()?;
     let crop = crop(d);
-    let key = egui::Id::unique(("pdf-preview", file.token, page, crop.id()));
-    let opts = fileio::LoadOptions { crop, password: password(d), ..Default::default() };
+    let text_as = text_as(d).unwrap_or_default();
+    let key = egui::Id::unique(("pdf-preview", file.token, page, crop.id(), text_as.id()));
+    let opts = fileio::LoadOptions { crop, text_as, password: password(d), ..Default::default() };
     // A page that can't be read shows an empty preview (and isn't read again).
     preview_texture(app, ctx, key, &format!("pdf-preview-{page}"), PREVIEW, || {
         fileio::page_document(&file.bytes, page - 1, &opts).ok().map(|(doc, _)| doc)

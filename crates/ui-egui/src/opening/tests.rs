@@ -363,3 +363,22 @@ fn a_file_that_opens_and_asks_holds_back_the_next_one_ready() {
     assert_eq!(app.session.doc().unwrap().path.as_deref(), Some("/art/Asks.vectorcraft"), "the dialog's document stays active");
     assert_eq!(app.opening.pending.len(), 1, "the next file waits");
 }
+
+/// Preferences › File Handling › PDF With Missing Fonts: Open as Curves holds for a file read off
+/// the UI thread as it does for `document.open`.
+#[test]
+fn a_file_read_off_the_ui_thread_follows_pdf_missing_fonts() {
+    use vectorcraft_testkit::pdf::{font_page, missing_font_pdf};
+    let mut app = VectorcraftApp::new(Session::new(), Services::default());
+    app.run("prefs.set", json!({"key": "pdfMissingFonts", "value": "outlines"})).unwrap();
+    start(&mut app, "/art/Missing.pdf", missing_font_pdf(vec![font_page(300.0, 200.0, "Gagaku")], None)).unwrap();
+    open_ready(&mut app);
+    assert_eq!(app.session.doc().unwrap().path.as_deref(), Some("/art/Missing.pdf"));
+    let (mut texts, mut paths) = (0, 0);
+    app.session.doc().unwrap().doc.walk(|n| {
+        texts += usize::from(matches!(n.kind, vectorcraft_doc::NodeKind::Text(_)));
+        paths += usize::from(matches!(n.kind, vectorcraft_doc::NodeKind::Path { .. } | vectorcraft_doc::NodeKind::Compound { .. }));
+    });
+    assert_eq!(texts, 0, "the text in the missing font is curves");
+    assert!(paths > 0);
+}

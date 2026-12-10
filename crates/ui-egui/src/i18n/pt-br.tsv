@@ -6411,3 +6411,17 @@ swatch	Yellow Green	Verde-amarelado
 @msg	The art is too large to copy as a picture: other apps get no PNG of it	A arte é grande demais para ser copiada como imagem: outros aplicativos não recebem um PNG dela
 	Imposition {columns} × {rows}, {sheets} sheets: the preview shows slot 1 only	Imposição {columns} × {rows}, {sheets} folha(s): a miniatura mostra só a casa 1
 	Imposition: Most That Fits	Imposição: Máximo que Cabe
+	Missing fonts: open their text as curves? It then prints exactly like the PDF, but can't be edited as text.	Fontes ausentes: abrir o texto delas em curvas? Assim imprime igual ao PDF, mas não dá para editar como texto.
+	Open as Curves	Abrir em curvas
+	Keep as Text	Manter como texto
+	Remember my choice	Lembrar minha escolha
+	Curves for Missing Fonts	Curvas nas fontes ausentes
+	All as Curves	Tudo em curvas
+	PDF With Missing Fonts	PDF com fontes ausentes
+	Ask	Perguntar
+	Reopen with Missing Fonts as Curves	Reabrir com fontes ausentes em curvas
+@msgplural	Text in {n} missing font is now curves|Text in {n} missing fonts is now curves	O texto de {n} fonte ausente agora está em curvas|O texto de {n} fontes ausentes agora está em curvas
+@msg	answer must be curves or text	a resposta deve ser curves ou text
+@msg	only a PDF, .ai or .ait file just opened from disk can be reopened with its missing fonts as curves	só um arquivo PDF, .ai ou .ait recém-aberto do disco pode ser reaberto com as fontes ausentes em curvas
+@msg	the document changed since it opened: undo the changes or revert it first	o documento mudou desde que foi aberto: desfaça as alterações ou reverta-o antes
+@msg	there is no text in a missing font that the file carries to turn into curves	não há texto em fonte ausente que o arquivo traga para virar curvas

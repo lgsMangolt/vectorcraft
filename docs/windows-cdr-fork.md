@@ -104,6 +104,48 @@ Without it, or at 1 × 1, nothing changes; old settings load as before.
 - The screen for this comes later, in PRINT.2 (the large print preview) and PRINT.3 (the Print
   window with tabs); for now it is driven through the commands.
 
+## PDF with missing fonts as curves (2026-12-09)
+
+A PDF whose fonts aren't installed on this machine can open with that text as curves, so it
+prints exactly like the PDF (FONT.1).
+
+- `document.open` (and `file.place`) take `textAs: outlinesMissing`, beside `text` and
+  `outlines`. Only text in a font that is missing here **and** that the file carries
+  (embedded) becomes curves; every other text stays type. Text in a missing font the file
+  doesn't carry stays type in the fallback font and stays in the missing-font warning, so the
+  Missing Fonts list can still have entries after the curves.
+- The result of `document.open` lists `outlinedFonts: [family…]`, the families whose text came
+  in as curves (`[]` when none did).
+- Preference `pdfMissingFonts` (Preferences > File Handling > Files > **PDF With Missing
+  Fonts**): `ask` (the default: open as text, and offer the curves afterwards), `outlines`
+  (**Open as Curves**: a PDF, `.ai` or `.ait` opened without `textAs` uses `outlinesMissing`)
+  or `text` (**Keep as Text**, without asking). A `textAs` given always wins. File > Open reads
+  the file off the UI thread with the preference too.
+- `file.reopenAsCurves` `{}` reads the PDF, `.ai` or `.ait` the active document was just opened
+  from again, from its path, with the same pages, box and password and `textAs:
+  outlinesMissing`, in the same tab (history cleared, as Revert does) → `{outlinedFonts,
+  warnings}`. It refuses a document not opened from such a file on disk (an SVG, a file opened
+  from its bytes), a document edited since it opened (undo the edits or revert first; a
+  selection doesn't count) or saved since, and leaves the document untouched when no text would
+  become curves.
+- The **Missing Fonts** dialog of such a document, with the preference at Ask, starts with the
+  question "Missing fonts: open their text as curves? It then prints exactly like the PDF, but
+  can't be edited as text.", the buttons **Open as Curves** and **Keep as Text**, and
+  **Remember my choice** (which sets the preference to Open as Curves or Keep as Text first).
+  Open as Curves runs `file.reopenAsCurves` (its errors go to the status line and the dialog
+  stays). Afterwards the fonts still missing (the ones the file doesn't carry) stay listed as
+  before; when none are left, the dialog closes. A document opened with its text already as
+  curves (Import PDF's Text field) isn't asked. Dialog fields: `curves` (the choice is
+  offered), `remember` (default `false`) and `answer` (`curves` | `text`: set it and confirm to
+  choose, for automation).
+- **Import PDF** (and Place PDF) has a **Text** field under Crop To: Keep as Text (`text`),
+  Curves for Missing Fonts (`outlinesMissing`) and All as Curves (`outlines`), field `textAs`.
+  It starts at Curves for Missing Fonts when the preference is Open as Curves, else Keep as
+  Text (or at the `textAs` a `file.place` gives), and goes into the open or place.
+- A `.ai` (or a PDF) read through the editor's own copy of its art keeps all its type as type:
+  that copy carries no font programs to draw, so nothing becomes curves there.
+- Next: FONT.2, offering similar free fonts in place of the missing ones.
+
 ## Fork identity and native control (local setup, 2026-11-05)
 
 The desktop and Start menu shortcut named **Fork** uses a separate original generated

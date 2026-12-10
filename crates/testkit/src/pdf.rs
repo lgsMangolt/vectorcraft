@@ -80,6 +80,53 @@ pub fn pdf_with_streams(pages: &[PdfPage], extra: &[&str], streams: &[(&str, &[u
     write(pages, extra, streams, "", password)
 }
 
+/// The bundled Source Sans 3 Regular, a TrueType font file.
+pub fn source_sans() -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/SourceSans3-Regular.ttf");
+    std::fs::read(path).unwrap()
+}
+
+/// Source Sans 3 renamed `SourceSans9-Regular`, family Source Sans 9: a font no machine has
+/// installed.
+pub fn missing_font() -> Vec<u8> {
+    let (from, to) = (b"SourceSans3-Regular".as_slice(), b"SourceSans9-Regular".as_slice());
+    let mut bytes = source_sans();
+    let mut i = 0;
+    while let Some(at) = bytes[i..].windows(from.len()).position(|w| w == from) {
+        bytes[i + at..i + at + from.len()].copy_from_slice(to);
+        i += at + from.len();
+    }
+    bytes
+}
+
+/// A PDF of `pages`, whose content draws with `/F1`: the TrueType font `program` named `name`,
+/// which the file carries; encrypted with `password` when given.
+pub fn font_pdf(mut pages: Vec<PdfPage>, password: Option<&str>, name: &str, program: &[u8]) -> Vec<u8> {
+    let font = first_extra(pages.len());
+    for p in &mut pages {
+        p.resources = format!("/Font << /F1 {font} 0 R >>");
+    }
+    let dict = format!("<< /Type /Font /Subtype /TrueType /BaseFont /{name} /Encoding /WinAnsiEncoding /FontDescriptor {} 0 R >>", font + 1);
+    let descriptor = format!(
+        "<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [-500 -300 1500 1000] /ItalicAngle 0 \
+         /Ascent 1024 /Descent -400 /CapHeight 660 /StemV 80 /FontFile2 {} 0 R >>",
+        font + 2
+    );
+    let length1 = format!("/Length1 {} ", program.len());
+    pdf_with_streams(&pages, &[&dict, &descriptor], &[(&length1, program)], password)
+}
+
+/// A PDF of `pages`, whose content draws with `/F1`: Source Sans 9 ([`missing_font`]), a
+/// TrueType font the file carries; encrypted with `password` when given.
+pub fn missing_font_pdf(pages: Vec<PdfPage>, password: Option<&str>) -> Vec<u8> {
+    font_pdf(pages, password, "SourceSans9-Regular", &missing_font())
+}
+
+/// A page `w` × `h` pt with `text` in `/F1` ([`font_pdf`]), 24 pt, at 20, 50.
+pub fn font_page(w: f64, h: f64, text: &str) -> PdfPage {
+    PdfPage::new(w, h, &format!("BT /F1 24 Tf 20 50 Td ({text}) Tj ET"))
+}
+
 /// The file of [`pdf_with_catalog`] and [`pdf_with_streams`].
 fn write(pages: &[PdfPage], extra: &[&str], streams: &[(&str, &[u8])], catalog: &str, password: Option<&str>) -> Vec<u8> {
     let id = md5(b"vectorcraft test file");

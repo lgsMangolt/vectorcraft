@@ -386,3 +386,130 @@ fn the_web_says_how_many_fonts_are_missing() {
     after_open_for(&mut app, &json!({"warnings": ["fonts"]}), true);
     assert_eq!(app.ui.status, "Opened with 1 note: fonts");
 }
+
+/// A one-page PDF at `root`/`name` with text in Source Sans 9, a font no machine has and that the
+/// file carries.
+fn missing_font_pdf(root: &Path, name: &str) -> PathBuf {
+    use vectorcraft_testkit::pdf::{font_page, missing_font_pdf};
+    let path = root.join(name);
+    std::fs::write(&path, missing_font_pdf(vec![font_page(300.0, 200.0, "Gagaku")], None)).unwrap();
+    path
+}
+
+/// How many text objects the active document holds.
+fn texts(app: &VectorcraftApp) -> usize {
+    let mut n = 0;
+    app.session.active().unwrap().doc.walk(|node| n += usize::from(matches!(node.kind, vectorcraft_doc::NodeKind::Text(_))));
+    n
+}
+
+fn set(app: &mut VectorcraftApp, key: &str, v: Value) {
+    app.ui.dialog.as_mut().unwrap().fields.insert(key.into(), v);
+}
+
+/// The Missing Fonts dialog's question about curves, as the dialog paints it.
+const CURVES_QUESTION: &str = "Missing fonts: open their text as curves? It then prints exactly like the PDF, but can't be edited as text.";
+
+#[test]
+fn a_pdf_with_a_missing_font_offers_curves() {
+    let root = folder("curves");
+    let mut app = app_for(&root);
+    let pdf = missing_font_pdf(&root, "missing.pdf");
+    open(&mut app, &pdf);
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts");
+    assert_eq!((&d.fields["curves"], &d.fields["remember"]), (&json!(true), &json!(false)));
+    assert_eq!(d.fields["fonts"][0]["family"], "Source Sans 9");
+    let text = frame(&mut app);
+    for label in [CURVES_QUESTION, "Open as Curves", "Keep as Text", "Remember my choice", "Source Sans 9"] {
+        assert!(text.contains(label), "{label} in {text}");
+    }
+    assert_eq!(texts(&app), 1);
+    let uid = app.session.active().unwrap().uid;
+    // Edited since it opened: the reopen is refused, and the dialog stays with its choice.
+    let mut id = 0;
+    app.session.active().unwrap().doc.walk(|n| {
+        if matches!(n.kind, vectorcraft_doc::NodeKind::Text(_)) {
+            id = n.id.0;
+        }
+    });
+    app.run("object.move", json!({"ids": [id], "dx": 10, "dy": 0})).unwrap();
+    set(&mut app, "answer", json!("curves"));
+    let e = super::super::confirm(&mut app).unwrap_err();
+    assert!(e.contains("the document changed since it opened"), "{e}");
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("the dialog stays");
+    assert_eq!(d.fields["curves"], true);
+    assert!(!d.fields.contains_key("answer"), "the answer is not tried again");
+    // An answer the dialog doesn't know is refused.
+    set(&mut app, "answer", json!("maybe"));
+    assert_eq!(super::super::confirm(&mut app).unwrap_err(), "answer must be curves or text");
+    app.run("edit.undo", json!({})).unwrap();
+    // Open as Curves: the same tab, its missing text now curves, and nothing left to ask about.
+    set(&mut app, "answer", json!("curves"));
+    super::super::confirm(&mut app).unwrap();
+    assert_eq!(texts(&app), 0, "the missing text is curves");
+    assert_eq!((app.session.active().unwrap().uid, app.session.documents().len()), (uid, 1));
+    assert_eq!(app.ui.status, "Text in 1 missing font is now curves");
+    assert!(app.ui.dialog.is_none() && app.ui.pending_fonts.is_empty());
+    assert_eq!(app.session.prefs.pdf_missing_fonts, "ask", "not remembered");
+}
+
+#[test]
+fn keep_as_text_with_remember_stops_asking() {
+    let root = folder("keep-text");
+    let mut app = app_for(&root);
+    let pdf = missing_font_pdf(&root, "missing.pdf");
+    open(&mut app, &pdf);
+    let before = app.session.active().unwrap().doc.clone();
+    set(&mut app, "answer", json!("text"));
+    set(&mut app, "remember", json!(true));
+    super::super::confirm(&mut app).unwrap();
+    assert_eq!(app.run("prefs.get", json!({"key": "pdfMissingFonts"})).unwrap(), "text");
+    assert!(std::sync::Arc::ptr_eq(&app.session.active().unwrap().doc, &before), "the document is intact");
+    // The fonts are still missing: their list stays, without the choice.
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("the list stays");
+    assert_eq!((&d.fields["curves"], &d.fields["fonts"][0]["family"]), (&json!(false), &json!("Source Sans 9")));
+    let text = frame(&mut app);
+    assert!(!text.contains("Open as Curves") && !text.contains(CURVES_QUESTION), "{text}");
+    super::super::cancel(&mut app);
+    // Opened again: the list, without the choice.
+    app.run("file.close", json!({})).unwrap();
+    open(&mut app, &pdf);
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts");
+    assert_eq!((&d.fields["curves"], &d.fields["fonts"][0]["family"]), (&json!(false), &json!("Source Sans 9")));
+    assert_eq!(texts(&app), 1);
+}
+
+#[test]
+fn remember_curves_opens_the_next_one_as_curves() {
+    let root = folder("remember-curves");
+    let mut app = app_for(&root);
+    let pdf = missing_font_pdf(&root, "missing.pdf");
+    open(&mut app, &pdf);
+    set(&mut app, "answer", json!("curves"));
+    set(&mut app, "remember", json!(true));
+    super::super::confirm(&mut app).unwrap();
+    assert_eq!(app.run("prefs.get", json!({"key": "pdfMissingFonts"})).unwrap(), "outlines");
+    assert_eq!(texts(&app), 0);
+    assert!(app.ui.dialog.is_none());
+    // Opened again: curves at once, nothing missing, nothing asked.
+    app.run("file.close", json!({})).unwrap();
+    open(&mut app, &pdf);
+    frame(&mut app);
+    assert_eq!(texts(&app), 0);
+    assert!(app.ui.dialog.is_none() && app.ui.pending_fonts.is_empty());
+}
+
+/// An SVG can't be read again with its fonts as curves: its Missing Fonts dialog has no choice.
+#[test]
+fn a_document_that_cannot_be_reopened_gets_no_choice() {
+    let root = folder("svg-no-choice");
+    let mut app = app_for(&root);
+    let svg = root.join("art.svg");
+    let text = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text x="10" y="50" font-family="Source Sans 9">Hi</text></svg>"#;
+    std::fs::write(&svg, text).unwrap();
+    open(&mut app, &svg);
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts");
+    assert_eq!(d.fields["curves"], false);
+    let text = frame(&mut app);
+    assert!(!text.contains("Open as Curves") && !text.contains(CURVES_QUESTION), "{text}");
+}

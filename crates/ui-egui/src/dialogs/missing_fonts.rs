@@ -5,15 +5,21 @@
 //! File › Package writes it) and Find in Folder… look for their files (`text.findFontFiles`, on
 //! separate threads), and Add Fonts copies the files the user chooses into VectorCraft's own Fonts
 //! folder (`text.addFontFiles`). Type › Find Font's Find in Folder… opens it too
-//! (`ui.findFontsInFolder`), and so does `ui.missingFontsDialog`.
+//! (`ui.findFontsInFolder`), and so does `ui.missingFontsDialog`. A PDF, `.ai` or `.ait` just
+//! opened from disk with its text as text, with Preferences › File Handling › PDF With Missing Fonts
+//! at Ask, is first offered Open as Curves (`file.reopenAsCurves`, which reads it again with the
+//! text in its missing fonts that it carries as curves) and Keep as Text, with Remember my choice
+//! (the preference takes the choice first). The fonts still missing then stay listed; with none
+//! left, the dialog closes.
 //!
 //! Fields: `document` (the document's uid), `fonts` (`text.missingFonts`'s rows),
 //! `fontsNextToDocument` (or empty), `state` (empty, `searching`, `done`, `stopped` or `failed`),
 //! `search` (the search's `id`), `folder`, `found` (`text.findFontFiles`'s `fonts`, with the files
 //! found), `searched`, `skipped`, `unreadable`, `stopped`, `error`, `chosen` (the files to add; a
 //! font's first file is chosen when it is found), `searchFolder` (set it and confirm to search that
-//! folder) and `discard` (set it and confirm for Find Fonts; confirming without either adds the
-//! chosen files).
+//! folder), `discard` (set it and confirm for Find Fonts; confirming without either adds the
+//! chosen files), `curves` (Open as Curves and Keep as Text are offered), `remember` (Remember my
+//! choice) and `answer` (`curves` or `text`: set it and confirm to choose, as those buttons do).
 
 use std::time::Duration;
 
@@ -37,7 +43,7 @@ pub(super) const SPEC: DialogSpec = DialogSpec {
     discard: Some("Find Fonts"),
     min_width: 440.0,
     max_width: Some(540.0),
-    inputs: |_| &["searchFolder"],
+    inputs: |_| &["searchFolder", "answer"],
     ..DialogSpec::FORM
 };
 
@@ -74,7 +80,47 @@ fn dialog_for(app: &VectorcraftApp, uid: u64) -> Option<Dialog> {
     let r = vectorcraft_engine::cmd::fontfiles::missing_fonts_of(st, app.session.search_rules.as_ref());
     let fonts = r["fonts"].as_array().filter(|f| !f.is_empty())?;
     let next = r["fontsNextToDocument"].as_str().unwrap_or_default();
-    Some(Dialog::new(KIND, json!({ "document": uid, "fonts": fonts, "fontsNextToDocument": next, "state": "", "chosen": [] })))
+    let curves = offers_curves(&app.session.prefs, st);
+    let fields =
+        json!({ "document": uid, "fonts": fonts, "fontsNextToDocument": next, "state": "", "chosen": [], "curves": curves, "remember": false });
+    Some(Dialog::new(KIND, fields))
+}
+
+/// Does the dialog of `st` offer Open as Curves: a PDF, `.ai` or `.ait` just opened from disk
+/// (`file.reopenAsCurves` can read it again) with its text as text, and Preferences › File
+/// Handling › PDF With Missing Fonts at Ask?
+fn offers_curves(prefs: &vectorcraft_engine::Prefs, st: &vectorcraft_engine::DocState) -> bool {
+    let as_text = |r: &vectorcraft_engine::Reopen| r.params.get("textAs").and_then(Value::as_str).is_none_or(|t| t == "text");
+    prefs.pdf_missing_fonts == "ask" && st.reopen.as_ref().is_some_and(as_text)
+}
+
+/// Open as Curves (`curves`) or Keep as Text, the choice the dialog `d` offers. With Remember my
+/// choice, Preferences › File Handling › PDF With Missing Fonts takes it first. Open as Curves
+/// reads the dialog's document again with its missing fonts as curves (`file.reopenAsCurves`) and
+/// says how many fonts became curves. → The dialog to show next, without the choice: the fonts
+/// still missing, or `None` once none are.
+fn choose(app: &mut VectorcraftApp, d: &Dialog, curves: bool) -> Result<Option<Dialog>, String> {
+    if d.bool("remember") {
+        app.run("prefs.set", json!({ "key": "pdfMissingFonts", "value": if curves { "outlines" } else { "text" } }))?;
+    }
+    let mut next = if curves {
+        let uid = d.fields.get("document").and_then(Value::as_u64);
+        // The reopen works on the active document; the dialog's may be another tab.
+        let index = app.session.documents().iter().position(|doc| Some(doc.uid) == uid).ok_or("that document is no longer open")?;
+        app.run("document.activate", json!({ "index": index }))?;
+        let r = app.run("file.reopenAsCurves", json!({}))?;
+        let n = r["outlinedFonts"].as_array().map_or(0, Vec::len);
+        app.status(crate::i18n::msg_n(n as u64, "Text in {n} missing font is now curves", "Text in {n} missing fonts is now curves", &[]));
+        match uid.and_then(|uid| dialog_for(app, uid)) {
+            Some(next) => next,
+            None => return Ok(None),
+        }
+    } else {
+        d.clone()
+    };
+    next.fields.insert("curves".into(), json!(false));
+    next.fields.remove("answer");
+    Ok(Some(next))
 }
 
 /// With no dialog open: the dialog of the first queued document that is still open and still
@@ -240,6 +286,8 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
     }
     let state = d.str("state");
     let searching = state == "searching";
+    // Open as Curves or Keep as Text, first.
+    let answer = if d.bool("curves") { curves_question(ui, d) } else { None };
     widgets::dim_label(ui, tl!("These fonts aren't available. Their text shows in another font."));
     ui.add_space(8.0);
     let fonts = d.fields.get("fonts").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -312,6 +360,15 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
             act = Some(Act::Add);
         }
     }
+    // The choice, once the dialog is drawn: an error leaves it on show.
+    if let Some(curves) = answer {
+        match choose(app, d, curves) {
+            Ok(Some(next)) => *d = next,
+            Ok(None) => return true,
+            Err(e) => app.status(e),
+        }
+        return false;
+    }
     let r = match act {
         Some(Act::Search(folder)) => start_search(app, d, &folder),
         Some(Act::Pick) => crate::picks::in_dialog(app, d, |app, d| match crate::picks::folder(app) {
@@ -330,6 +387,31 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
         app.status(e);
     }
     false
+}
+
+/// The question whether to open the missing fonts' text as curves, with Open as Curves, Keep as
+/// Text and Remember my choice (field `remember`) → `Some(true)` for Open as Curves, `Some(false)`
+/// for Keep as Text, once clicked.
+fn curves_question(ui: &mut egui::Ui, d: &mut Dialog) -> Option<bool> {
+    let t = Tokens::get(ui.ctx());
+    let question = tl!("Missing fonts: open their text as curves? It then prints exactly like the PDF, but can't be edited as text.");
+    ui.label(egui::RichText::new(question).color(t.text));
+    ui.add_space(6.0);
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        if ui.button(tl!("Open as Curves")).clicked() {
+            answer = Some(true);
+        }
+        if ui.button(tl!("Keep as Text")).clicked() {
+            answer = Some(false);
+        }
+    });
+    let remember = d.bool("remember");
+    if widgets::check(ui, tl!("Remember my choice"), remember, true) {
+        d.fields.insert("remember".into(), json!(!remember));
+    }
+    ui.add_space(10.0);
+    answer
 }
 
 /// A folder search's progress under the dialog's buttons (fields `state`, `folder`, `searched`,
@@ -364,7 +446,8 @@ pub(super) fn progress(ui: &mut egui::Ui, d: &Dialog) {
 }
 
 /// Find Fonts (`discard`): Type › Find Font on the first font the document misses, to replace it;
-/// this Missing Fonts dialog doesn't come back. Otherwise (agents), with `searchFolder`: search that
+/// this Missing Fonts dialog doesn't come back. Otherwise (agents), with `answer`: Open as Curves
+/// (`curves`) or Keep as Text (`text`), as [`choose`] does; with `searchFolder`: search that
 /// folder, and stay open; else Add Fonts.
 fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
     if d.bool("discard") {
@@ -375,6 +458,9 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
         app.run("document.activate", json!({ "index": index }))?;
         crate::find_font::open_on_missing(app);
         return Ok(Value::Null);
+    }
+    if let Some(answer) = d.fields.get("answer").filter(|a| !a.is_null()) {
+        return confirm_answer(app, d, answer);
     }
     let folder = d.str("searchFolder");
     if !folder.is_empty() {
@@ -390,6 +476,21 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
         return Ok(json!({ "state": state }));
     }
     add_fonts(app, d)
+}
+
+/// Confirming with `answer` (`curves` or `text`): the choice the buttons make ([`choose`]). The
+/// answer is tried once: one that fails leaves the dialog without it.
+fn confirm_answer(app: &mut VectorcraftApp, d: &Dialog, answer: &Value) -> Result<Value, String> {
+    if let Some(open) = app.ui.dialog.as_mut().filter(|open| open.kind == KIND) {
+        open.fields.remove("answer");
+    }
+    let curves = match answer.as_str() {
+        Some("curves") => true,
+        Some("text") => false,
+        _ => return Err("answer must be curves or text".into()),
+    };
+    app.ui.dialog = choose(app, d, curves)?;
+    Ok(Value::Null)
 }
 
 /// Add Fonts: copy the chosen files into VectorCraft's Fonts folder and close.

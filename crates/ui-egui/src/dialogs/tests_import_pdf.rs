@@ -197,3 +197,41 @@ fn placing_a_saved_ai_still_asks_for_the_page() {
     assert!(import_pdf::offer(&mut app, "two.ai", &bytes, None, Some(&json!({}))));
     assert_eq!(app.ui.dialog.as_ref().unwrap().str("mode"), "place");
 }
+
+/// How many text objects the active document holds.
+fn texts(app: &VectorcraftApp) -> usize {
+    let mut n = 0;
+    app.session.active().unwrap().doc.walk(|node| n += usize::from(matches!(node.kind, NodeKind::Text(_))));
+    n
+}
+
+/// Text: the dialog's choice goes into the open and the place; its default follows Preferences ›
+/// File Handling › PDF With Missing Fonts.
+#[test]
+fn the_text_field_goes_into_the_open() {
+    use vectorcraft_testkit::pdf::{font_page, missing_font_pdf};
+    let mut app = app();
+    let bytes = missing_font_pdf(vec![font_page(300.0, 200.0, "One"), font_page(300.0, 200.0, "Two")], None);
+    io::open_bytes(&mut app, "two.pdf", &bytes, None).unwrap();
+    assert_eq!(field(&app, "textAs"), "text", "Ask: the text stays text unless chosen");
+    frame(&mut app);
+    // A value the field doesn't offer: an error, and the dialog stays.
+    set(&mut app, "textAs", json!("sometimes"));
+    let e = confirm(&mut app).unwrap_err();
+    assert!(e.contains("textAs must be one of"), "{e}");
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(import_pdf::KIND));
+    set(&mut app, "textAs", json!("outlinesMissing"));
+    confirm(&mut app).unwrap();
+    assert_eq!(artboard_widths(&app), [300.0, 300.0]);
+    assert_eq!(texts(&app), 0, "the text in the missing font is curves");
+    // Open as Curves in Preferences: the field starts at Curves for Missing Fonts, for a place too.
+    app.run("prefs.set", json!({"key": "pdfMissingFonts", "value": "outlines"})).unwrap();
+    app.run("file.new", json!({"width": 400, "height": 400})).unwrap();
+    place(&mut app, &bytes, json!({})).unwrap();
+    assert_eq!(field(&app, "textAs"), "outlinesMissing");
+    confirm(&mut app).unwrap();
+    assert!(app.session.active().unwrap().selection.objects.len() == 1 && texts(&app) == 0, "placed as curves");
+    // A textAs given to file.place is the field's value.
+    place(&mut app, &bytes, json!({"textAs": "outlines"})).unwrap();
+    assert_eq!((field(&app, "textAs"), field(&app, "__place")), (json!("outlines"), json!({})));
+}
