@@ -906,6 +906,8 @@ fn run_ui_part12(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result
 fn run_ui_part13(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     let s = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
     let r = match id {
+        // Until the Print Preview window exists (PRINT.2 task 2) it opens the Print dialog.
+        "ui.printPreview" => crate::dialogs::print::open(app),
         "ui.printPresetsDialog" => {
             crate::dialogs::print_presets::open(app, s("selected").as_deref());
             Ok(Value::Null)

@@ -79,7 +79,8 @@ const PDF_FILE: &str = "PDF File";
 /// The preview's size in the section column.
 const PREVIEW: egui::Vec2 = egui::vec2(super::save_pdf::LIST_WIDTH - 12.0, 168.0);
 
-/// Open the Print dialog on the document's print settings and the system's default printer.
+/// Open the Print dialog on the document's print settings and the printer used last (the system's
+/// default when none was, or it is gone).
 pub fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     // The settings saved with the document, every field filled in (defaults if never set up).
@@ -88,7 +89,10 @@ pub fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     let printers = crate::print::printers(app);
     let list = printers["printers"].as_array().map(Vec::as_slice).unwrap_or_default();
     let default = list.iter().find(|p| p["default"] == true).or(list.first()).and_then(|p| p["name"].as_str()).unwrap_or_default();
-    fields.insert("printer".into(), json!(default));
+    // The printer used last, while the system still has it; else the default.
+    let last = app.session.prefs.last_printer.as_str();
+    let printer = if list.iter().any(|p| p["name"].as_str() == Some(last)) { last } else { default };
+    fields.insert("printer".into(), json!(printer));
     fields.insert("toFile".into(), json!(!printers["service"].as_bool().unwrap_or(false)));
     fields.insert("__printers".into(), printers);
     fields.insert("__section".into(), json!(SECTIONS[0]));
@@ -206,6 +210,11 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
         return Ok(json!({ "settings": settings }));
     }
     let r = crate::print::run(app, &json!({ "settings": settings, "printer": d.str("printer"), "toFile": d.bool("toFile") }))?;
+    // A job sent to a printer makes it the one the dialog opens on next time (PDF File doesn't).
+    let printer = d.str("printer");
+    if r["printed"] == true && !printer.is_empty() && printer != app.session.prefs.last_printer {
+        app.run("prefs.set", json!({ "key": "lastPrinter", "value": printer }))?;
+    }
     app.ui.dialog = None;
     Ok(r)
 }

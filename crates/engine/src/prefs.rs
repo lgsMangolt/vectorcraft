@@ -183,6 +183,9 @@ pub struct Prefs {
     /// offers to reopen it as curves), `outlines` (open it as curves, `textAs: outlinesMissing`) or
     /// `text` (open it as text without asking).
     pub pdf_missing_fonts: String,
+    /// The printer the last job went to (File › Print; `""` none): the Print dialog opens on it
+    /// while it is still among the system's printers. Not a Preferences dialog field.
+    pub last_printer: String,
     // Clipboard Handling
     pub copy_as_svg: bool,
     pub copy_as_pdf: bool,
@@ -445,6 +448,7 @@ impl Default for Prefs {
             anti_aliased_bitmaps: false,
             update_links: s("askWhenModified"),
             pdf_missing_fonts: s("ask"),
+            last_printer: String::new(),
             copy_as_svg: true,
             copy_as_pdf: false,
             copy_aicb: false,

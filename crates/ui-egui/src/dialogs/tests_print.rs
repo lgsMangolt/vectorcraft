@@ -119,6 +119,54 @@ fn print_sends_every_page_to_the_chosen_printer_and_keeps_the_settings() {
 }
 
 #[test]
+fn the_dialog_opens_on_the_printer_used_last() {
+    let (mut app, _jobs) = app();
+    app.run("file.print", json!({})).unwrap();
+    assert_eq!(dialog(&mut app).str("printer"), "Proofer", "nothing remembered yet: the system's default");
+    set(&mut app, "printer", json!("Office"));
+    super::confirm(&mut app).unwrap();
+    assert_eq!(app.session.prefs.last_printer, "Office");
+    app.run("file.print", json!({})).unwrap();
+    assert_eq!(dialog(&mut app).str("printer"), "Office");
+}
+
+#[test]
+fn a_printer_that_is_gone_falls_back_to_the_default() {
+    let (mut app, _jobs) = app();
+    app.run("prefs.set", json!({"key": "lastPrinter", "value": "Gone"})).unwrap();
+    app.run("file.print", json!({})).unwrap();
+    assert_eq!(dialog(&mut app).str("printer"), "Proofer");
+    assert!(!dialog(&mut app).bool("toFile"));
+}
+
+#[test]
+fn printing_to_a_pdf_file_does_not_change_the_remembered_printer() {
+    let written: Written = Rc::default();
+    let w = written.clone();
+    let jobs = Jobs::default();
+    let services = Services {
+        print: Some(Box::new(MockPrint(jobs.clone()))),
+        pick_save: Some(Box::new(|pick: &crate::FilePick| Some(format!("/tmp/{}", pick.name)))),
+        write: Some(Box::new(move |p: &str, b: &[u8]| {
+            w.borrow_mut().push((p.to_string(), b.to_vec()));
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let mut app = VectorcraftApp::new(Session::new(), services);
+    app.run("file.new", json!({"width": 100, "height": 80})).unwrap();
+    app.run("prefs.set", json!({"key": "lastPrinter", "value": "Office"})).unwrap();
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "printer", json!("Proofer"));
+    set(&mut app, "toFile", json!(true));
+    let r = super::confirm(&mut app).unwrap();
+    assert_eq!(r["printed"], json!(false));
+    assert_eq!(written.borrow().len(), 1, "saved as a PDF");
+    assert!(jobs.borrow().is_empty(), "nothing went to a printer");
+    assert_eq!(app.session.prefs.last_printer, "Office");
+}
+
+#[test]
 fn done_keeps_the_settings_without_printing_and_bad_settings_keep_the_dialog() {
     let (mut app, jobs) = app();
     app.run("file.print", json!({})).unwrap();

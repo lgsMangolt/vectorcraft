@@ -13,7 +13,7 @@ fn every_spec_matches_a_prefs_field_and_back() {
     let obj = all.as_object().unwrap();
     for sp in PREF_SPECS {
         assert!(obj.contains_key(sp.key), "spec `{}` has no Prefs field", sp.key);
-        assert!(PREF_CATEGORIES.contains(&sp.category), "spec `{}` has unknown category", sp.key);
+        assert!(sp.category.is_empty() || PREF_CATEGORIES.contains(&sp.category), "spec `{}` has unknown category", sp.key);
         // Defaults validate against their own spec.
         assert!(validate(sp.key, &obj[sp.key]).is_ok(), "default of `{}` fails validation", sp.key);
     }

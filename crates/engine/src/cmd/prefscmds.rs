@@ -345,6 +345,8 @@ pub const PREF_SPECS: &[PrefSpec] = &[
         "PDF With Missing Fonts",
         choice(&[("ask", "Ask"), ("outlines", "Open as Curves"), ("text", "Keep as Text")])
     ),
+    // Remembered by the app, not shown in Preferences (no category): the Print dialog's printer.
+    p!("lastPrinter", "", "", "Last Printer", text),
     // Clipboard Handling
     p!("copyAsSvg", "Clipboard Handling", "On Copy", "Include SVG Code", bool),
     p!("copyAsPdf", "Clipboard Handling", "On Copy", "PDF", bool),
@@ -550,7 +552,7 @@ impl Prefs {
     pub fn reset(&mut self, category: Option<&str>) {
         let d = Prefs::default().to_json();
         let mut obj = self.to_json();
-        for sp in PREF_SPECS.iter().filter(|s| category.is_none_or(|c| c.eq_ignore_ascii_case(s.category))) {
+        for sp in PREF_SPECS.iter().filter(|s| !s.category.is_empty() && category.is_none_or(|c| c.eq_ignore_ascii_case(s.category))) {
             obj[sp.key] = d[sp.key].clone();
         }
         if category.is_none() {
