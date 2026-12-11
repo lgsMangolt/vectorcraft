@@ -121,11 +121,26 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
     print::confirm(app, &d)
 }
 
-/// Step the zoom `steps` levels (positive: in), Full Page and Page Width before 50%.
-fn step_zoom(d: &mut Dialog, steps: i32) {
-    let at = ZOOMS.iter().position(|(z, _)| *z == d.str(ZOOM)).unwrap_or(0) as i32;
-    let to = (at + steps).clamp(0, ZOOMS.len() as i32 - 1) as usize;
-    d.fields.insert(ZOOM.into(), json!(ZOOMS[to].0));
+/// Step the zoom `steps` levels (positive: in) by the scale each level shows the sheet at
+/// (`scale_of`: Full Page and Page Width depend on the room), so a step in always shows the sheet
+/// larger and a step out smaller; levels as large as the current one are skipped.
+fn step_zoom(d: &mut Dialog, steps: i32, scale_of: impl Fn(&str) -> f32) {
+    let now = scale_of(&d.str(ZOOM));
+    if steps == 0 || !(now.is_finite() && now > 0.0) {
+        return;
+    }
+    let mut levels: Vec<(&str, f32)> = ZOOMS.iter().map(|(z, _)| (*z, scale_of(z))).filter(|(_, s)| s.is_finite() && *s > 0.0).collect();
+    levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let pick = if steps > 0 {
+        let larger: Vec<_> = levels.iter().filter(|(_, s)| *s > now * 1.001).collect();
+        larger.get(steps as usize - 1).or(larger.last()).copied()
+    } else {
+        let smaller: Vec<_> = levels.iter().rev().filter(|(_, s)| *s < now / 1.001).collect();
+        smaller.get(steps.unsigned_abs() as usize - 1).or(smaller.last()).copied()
+    };
+    if let Some((z, _)) = pick {
+        d.fields.insert(ZOOM.into(), json!(z));
+    }
 }
 
 /// What the window does once drawn.
@@ -394,4 +409,4 @@ fn sheet_tab(ui: &mut egui::Ui, i: usize, selected: bool) -> egui::Response {
 }
 
 #[cfg(test)]
-pub(super) use sheet::{ART as ART_TEXTURE, slot_label};
+pub(super) use sheet::{ART as ART_TEXTURE, NEW_PER_FRAME, PAGE as PAGE_RECT, slot_label};

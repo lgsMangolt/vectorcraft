@@ -32,10 +32,15 @@ impl PrintService for MockPrint {
 
 /// An app with `n` 120 × 90 artboards and a rectangle, printing through the mock.
 fn app(n: u32) -> (VectorcraftApp, Jobs) {
+    sized_app(n, 120, 90)
+}
+
+/// An app with `n` artboards `width` × `height` pt and a rectangle, printing through the mock.
+fn sized_app(n: u32, width: u32, height: u32) -> (VectorcraftApp, Jobs) {
     let jobs = Jobs::default();
     let services = Services { print: Some(Box::new(MockPrint(jobs.clone()))), ..Default::default() };
     let mut app = VectorcraftApp::new(Session::new(), services);
-    app.run("file.new", json!({"width": 120, "height": 90, "artboards": n})).unwrap();
+    app.run("file.new", json!({"width": width, "height": height, "artboards": n})).unwrap();
     app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 50, "height": 40})).unwrap();
     (app, jobs)
 }
@@ -275,4 +280,98 @@ fn ui_dialog_set_reaches_the_preview_fields() {
     app.run("file.print", json!({})).unwrap();
     dialog_set(&mut app, "imposition.columns", json!(3));
     assert_eq!(dialog(&mut app).fields["imposition"]["columns"], 3);
+}
+
+/// The mouse wheel turned a notch over `at` (up: zoom in).
+fn wheel(at: egui::Pos2, up: bool) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, if up { 1.0 } else { -1.0 }),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Default::default(),
+        },
+    ]
+}
+
+#[test]
+fn sheet_zoom_steps_are_monotonic() {
+    let (mut app, _) = app(3);
+    app.run("ui.printPreview", json!({})).unwrap();
+    dialog_set(&mut app, "media", json!("a4"));
+    dialog_set(&mut app, "__zoom", json!("50"));
+    let ctx = context();
+    let page =
+        |ctx: &egui::Context| ctx.data(|m| m.get_temp::<egui::Rect>(egui::Id::unique(super::print_preview::PAGE_RECT))).expect("the sheet is drawn");
+    let zoom = |app: &mut VectorcraftApp| dialog(app).str("__zoom");
+    frame_on(&ctx, &mut app, vec![]);
+    frame_on(&ctx, &mut app, vec![]);
+    // 50% is the smallest here: the sheet sits in the middle of the room.
+    let mid = page(&ctx).center();
+    // Each notch in shows the sheet larger, through every level, until the largest.
+    let mut seen = vec![(zoom(&mut app), page(&ctx).width())];
+    for _ in 0..6 {
+        frame_on(&ctx, &mut app, wheel(mid, true));
+        frame_on(&ctx, &mut app, vec![]);
+        let now = (zoom(&mut app), page(&ctx).width());
+        if now.0 == seen.last().unwrap().0 {
+            break;
+        }
+        assert!(now.1 > seen.last().unwrap().1, "a step in shrank the sheet: {seen:?} then {now:?}");
+        seen.push(now);
+    }
+    assert!(seen.len() >= 4, "the levels: {seen:?}");
+    // And each notch out smaller, back to 50%.
+    let top = seen.len();
+    for _ in 0..6 {
+        frame_on(&ctx, &mut app, wheel(mid, false));
+        frame_on(&ctx, &mut app, vec![]);
+        let now = (zoom(&mut app), page(&ctx).width());
+        if now.0 == seen.last().unwrap().0 {
+            break;
+        }
+        assert!(now.1 < seen.last().unwrap().1, "a step out grew the sheet: {seen:?} then {now:?}");
+        seen.push(now);
+    }
+    assert_eq!(seen.len(), 2 * top - 1, "down through the same levels: {seen:?}");
+    assert_eq!(zoom(&mut app), "50");
+    // The Zoom tool's click zooms in from Full Page.
+    dialog_set(&mut app, "__zoom", json!("page"));
+    dialog_set(&mut app, "__tool", json!("zoom"));
+    frame_on(&ctx, &mut app, vec![]);
+    let before = page(&ctx).width();
+    let button = |pressed| egui::Event::PointerButton { pos: mid, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    frame_on(&ctx, &mut app, vec![egui::Event::PointerMoved(mid), button(true)]);
+    frame_on(&ctx, &mut app, vec![button(false)]);
+    frame_on(&ctx, &mut app, vec![]);
+    assert!(page(&ctx).width() > before, "Full Page {before} → {} ({})", page(&ctx).width(), zoom(&mut app));
+}
+
+#[test]
+fn a_sheet_of_200_pages_makes_its_art_a_few_textures_a_frame() {
+    let art = |ctx: &egui::Context| ctx.tex_manager().read().allocated().filter(|(_, m)| m.name == super::print_preview::ART_TEXTURE).count();
+    let cap = super::print_preview::NEW_PER_FRAME;
+    let pages: Vec<u32> = (0..500).map(|i| i % 200 + 1).collect();
+    for imposition in [json!({"columns": 20, "rows": 25, "fill": "sequence"}), json!({"columns": 20, "rows": 25, "fill": "custom", "pages": pages})] {
+        // Artboards small enough for a 20 × 25 grid on Letter.
+        let (mut app, _) = sized_app(200, 24, 24);
+        app.run("ui.printPreview", json!({})).unwrap();
+        dialog_set(&mut app, "imposition", imposition.clone());
+        dialog_set(&mut app, "__tool", json!("impose"));
+        let ctx = context();
+        let (mut had, mut frames) = (0, 0);
+        while had < 200 {
+            frame_on(&ctx, &mut app, vec![]);
+            frames += 1;
+            let now = art(&ctx);
+            assert!(now > had && now - had <= cap, "frame {frames}: {had} → {now} textures ({imposition})");
+            assert!(frames <= 200usize.div_ceil(cap), "all 200 pages within {} frames ({imposition})", 200usize.div_ceil(cap));
+            had = now;
+        }
+        assert_eq!(had, 200);
+        frame_on(&ctx, &mut app, vec![]);
+        assert_eq!(art(&ctx), 200, "then kept, none made again");
+    }
 }
