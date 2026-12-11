@@ -354,5 +354,74 @@ fn a_pdf_with_editing_data_and_no_missing_font_reads_its_editing_copy() {
         assert_eq!(layer_names(&s), ["Art"], "{text_as}: {r}");
         assert_eq!(texts_and_paths(&s).0, 1, "{text_as}: {r}");
         assert!(!r["warnings"].to_string().contains(LAYERS_LEFT_OUT), "{text_as}: {r}");
+        assert!(s.doc().unwrap().reopen.is_none(), "{text_as}: nothing would become curves");
+    }
+}
+
+/// What an export over the file it came from says when the document left something out.
+fn refused_over_source(s: &mut Session, path: &str) -> String {
+    s.execute("document.export", &json!({"path": path})).unwrap_err().to_string()
+}
+
+#[test]
+fn a_pdf_opened_from_its_pdf_part_for_curves_is_not_written_over_unasked() {
+    let file = pdf_with_editing_data("SourceSans9-Regular", &vectorcraft_testkit::pdf::missing_font());
+    // Opened with its missing fonts as curves, or as text and then reopened so: either way its
+    // layers (its editing data) weren't read, and writing over it would lose them.
+    for reopened in [false, true] {
+        let path = written(&format!("editing-loss-{reopened}"), "client.pdf", &file);
+        let mut s = Session::new();
+        if reopened {
+            s.execute("document.open", &json!({"path": path})).unwrap();
+            s.execute("file.reopenAsCurves", &json!({})).unwrap();
+        } else {
+            s.execute("document.open", &json!({"path": path, "textAs": "outlinesMissing"})).unwrap();
+        }
+        assert_eq!(texts_and_paths(&s).0, 0, "reopened {reopened}: as curves");
+        let e = refused_over_source(&mut s, &path);
+        assert!(e.contains("acknowledgeLoss") && e.contains(LAYERS_LEFT_OUT), "reopened {reopened}: {e}");
+        assert_eq!(std::fs::read(&path).unwrap(), file, "reopened {reopened}");
+        s.execute("document.export", &json!({"path": path, "acknowledgeLoss": true})).unwrap();
+        assert_ne!(std::fs::read(&path).unwrap(), file, "reopened {reopened}");
+    }
+}
+
+#[test]
+fn an_ai_whose_layers_cant_be_read_is_not_offered_curves() {
+    // A `.ai` whose editing data can't be decompressed opens from its PDF part, its type as type;
+    // reopened as curves it would read the same (a `.ai` keeps its editing copy's way), so it
+    // can't be.
+    let file =
+        vectorcraft_testkit::ai::pdf_with_font(b"%AI12_CompressedDataxx", "Gagaku", "SourceSans9-Regular", &vectorcraft_testkit::pdf::missing_font());
+    let path = written("ai-unread", "art.ai", &file);
+    let mut s = Session::new();
+    let r = s.execute("document.open", &json!({"path": path})).unwrap();
+    assert!(r["warnings"].to_string().contains("layers weren't read"), "{r}");
+    assert!(texts_and_paths(&s).0 > 0, "its type as type: {r}");
+    assert!(s.doc().unwrap().reopen.is_none(), "{r}");
+    let e = s.execute("file.reopenAsCurves", &json!({})).unwrap_err().to_string();
+    assert!(e.contains(NOT_REOPENABLE), "{e}");
+}
+
+#[test]
+fn a_pdf_with_editing_data_opened_as_text_can_be_reopened_as_curves() {
+    let path = written("editing-reopen", "client.pdf", &pdf_with_editing_data("SourceSans9-Regular", &vectorcraft_testkit::pdf::missing_font()));
+    // At Ask (the default) and as text given, on the trim box: its layers alone, the PDF part not
+    // imported. On the media box its layers are read with its PDF part, whose art (another text)
+    // they don't match: it opens from its PDF part, its type as type.
+    for (extra, copy) in [(json!({}), true), (json!({"textAs": "text"}), true), (json!({"cropTo": "media"}), false)] {
+        let mut p = json!({"path": path});
+        if let (Some(p), Value::Object(e)) = (p.as_object_mut(), extra.clone()) {
+            p.extend(e);
+        }
+        let mut s = Session::new();
+        let r = s.execute("document.open", &p).unwrap();
+        assert_eq!(layer_names(&s) == ["Art"], copy, "{extra}: its editing copy: {r}");
+        assert!(texts_and_paths(&s).0 > 0, "{extra}: as text: {r}");
+        assert!(s.doc().unwrap().reopen.is_some(), "{extra}: its missing font could become curves: {r}");
+        let r = s.execute("file.reopenAsCurves", &json!({})).unwrap();
+        assert_eq!(r["outlinedFonts"], json!(["Source Sans 9"]), "{extra}: {r}");
+        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w == LAYERS_LEFT_OUT), "{extra}: {r}");
+        assert_eq!(texts_and_paths(&s).0, 0, "{extra}: {r}");
     }
 }

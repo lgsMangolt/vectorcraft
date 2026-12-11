@@ -957,6 +957,22 @@ fn strip_ps(name: &str) -> &str {
     ["PSMT", "MT", "PS"].iter().find_map(|s| name.strip_suffix(s).filter(|r| !r.is_empty())).unwrap_or(name)
 }
 
+/// The family of a font with base (PostScript) name `name` when it isn't available here (no
+/// installed face of that PostScript name, and no available family it names), as the import
+/// tells it of the type it reads (the import's `font_info`): `None` when it is.
+pub(crate) fn missing_family(families: &Families, name: &str) -> Option<String> {
+    // A subset's six-letter tag.
+    let ps = match name.split_once('+') {
+        Some((tag, rest)) if tag.len() == 6 && tag.chars().all(|c| c.is_ascii_uppercase()) => rest,
+        _ => name,
+    };
+    if vectorcraft_text::FontDb::global().find_postscript(ps).is_some() {
+        return None;
+    }
+    let (family, _, found) = families.resolve(name, None, false);
+    (!found && !family.is_empty()).then_some(family)
+}
+
 /// The families available, by [`norm`]ed name.
 pub(crate) struct Families(HashMap<String, String>);
 

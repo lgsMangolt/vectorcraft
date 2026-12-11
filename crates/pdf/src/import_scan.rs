@@ -1041,6 +1041,50 @@ fn embeds_glyphs(f: &Dict<'_>) -> bool {
     program(f) || f.get::<Array<'_>>(b"DescendantFonts").and_then(|a| a.iter::<Dict<'_>>().next()).is_some_and(|d| program(&d))
 }
 
+/// The most form XObjects [`resource_fonts`] looks into.
+const MAX_RESOURCE_FORMS: usize = 10_000;
+
+/// The fonts the pages list in their resources and in those of the form XObjects listed there
+/// (forms within forms, to [`MAX_DEPTH`]), each once, without walking any content: its base font
+/// name ([`font_name`]) and whether the file carries its glyphs ([`embeds_glyphs`]). A font a page
+/// lists but never shows text in is among them.
+pub(crate) fn resource_fonts(pdf: &Pdf) -> Vec<(String, bool)> {
+    let mut out = vec![];
+    let mut fonts = HashSet::new();
+    let mut forms = HashSet::new();
+    for page in pdf.pages().iter() {
+        let mut stack = vec![(page.resources().clone(), 0)];
+        while let Some((res, depth)) = stack.pop() {
+            for key in res.fonts.keys() {
+                if let Some(f) = res.fonts.get::<Dict<'_>>(key.as_ref())
+                    && fonts.insert(f.cache_key())
+                    && let Some(name) = font_name(&f)
+                {
+                    out.push((name, embeds_glyphs(&f)));
+                }
+            }
+            if depth >= MAX_DEPTH {
+                continue;
+            }
+            for key in res.x_objects.keys() {
+                // A stream is always an indirect object: each form is looked into once.
+                let Some(id) = res.x_objects.get_ref(key.as_ref()) else { continue };
+                if forms.len() >= MAX_RESOURCE_FORMS || !forms.insert(ObjectIdentifier::from(id)) {
+                    continue;
+                }
+                let Some(form) = res.x_objects.get::<Stream<'_>>(key.as_ref()) else { continue };
+                let d = form.dict();
+                if d.get::<Name<'_>>(b"Subtype").as_deref() == Some(b"Form")
+                    && let Some(inner) = d.get::<Dict<'_>>(b"Resources")
+                {
+                    stack.push((Resources::from_scope(Some(inner), res.clone()), depth + 1));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Walk `page` as the interpreter will: `all_on` when [`all_on`] turned every group on. Fonts
 /// found are noted in `fonts` (their cache key → base font name, and whether the file carries its
 /// glyphs).

@@ -412,6 +412,11 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
                 .then(|| opened.as_ref().ok().and_then(|o| o.editing()))
                 .flatten()
                 .map(|e| (e.intact, move || Some(e.data)));
+            // What `file.reopenAsCurves` could turn into curves when the document isn't the PDF
+            // part: a `.pdf` carrying the editor's copy rereads its PDF part (as above), so the
+            // missing fonts it carries, else (a `.ai` or `.ait`, which keeps its editing copy's
+            // way and its type as type) nothing.
+            let pdf_part_rereads = format.id == "pdf" && opened.as_ref().is_ok_and(|o| reads_editing_copy(opts) && o.has_illustrator_data());
             let imported = |opts: &LoadOptions| match &opened {
                 Ok(o) => super::pdfimport::import(bytes, o, opts, format.id != "pdf"),
                 Err(e) => Err(err(e)),
@@ -445,6 +450,15 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
                         Ok((mut doc, warnings)) => {
                             doc.setup.bleed = pages.bleed;
                             editing_data = true;
+                            // The PDF part wasn't imported (or was, with `outlinesMissing`, and
+                            // turned nothing into curves): its fonts as the file lists them.
+                            if pdf_part_rereads {
+                                outlinable_fonts = match &part {
+                                    Some(Ok(r)) => r.outlinable_fonts.clone(),
+                                    Some(Err(_)) => vec![],
+                                    None => o.missing_embedded_families(),
+                                };
+                            }
                             return Ok((doc, warnings));
                         }
                         Err(read) => layers = Some(read),
@@ -483,9 +497,15 @@ pub fn load_with(name: &str, bytes: &[u8], opts: &LoadOptions) -> Result<Loaded>
                         };
                         editing_data = read;
                         // The fonts turned into curves are those of the PDF part, when it is the
-                        // document.
+                        // document. Those that would be: the PDF part's, when it is the document
+                        // or a reopen reads it ([`pdf_part_rereads`]); a `.ai` or `.ait` read
+                        // through its editing copy, even one whose layers weren't read, rereads
+                        // the same way, its type as type.
                         if !read {
                             outlined_fonts = fonts;
+                        }
+                        let rereads_copy = format.id != "pdf" && opened.as_ref().is_ok_and(|o| reads_editing_copy(opts) && o.has_illustrator_data());
+                        if pdf_part_rereads || !(read || rereads_copy) {
                             outlinable_fonts = outlinable;
                         }
                         Ok((doc, warnings))
@@ -704,19 +724,7 @@ fn open_loaded(
     reopen: Option<Value>,
 ) -> Result<Value> {
     let Loaded { mut doc, format, warnings, restored, converted, outlined_fonts, outlinable_fonts, .. } = loaded.with_grid_prefs(&s.prefs);
-    // EPS now has an ordinary Save path. Its preview, partial-program and damaged-editing
-    // fallbacks must ask before overwriting the richer source they could not fully read.
-    let losses: Vec<String> = warnings
-        .iter()
-        .filter(|w| {
-            is_loss(w)
-                || (format.id == "eps"
-                    && (matches!(w.as_str(), EDITING_DAMAGED | EDITING_STALE)
-                        || w.starts_with("this file's PostScript couldn't be read")
-                        || w.starts_with("the file was read up to an error")))
-        })
-        .cloned()
-        .collect();
+    let losses = import_losses(format.id, &warnings);
     let source_path = path.clone().filter(|_| !losses.is_empty());
     // A template (saved by Save as Template, or an .ait/.vctemplate file) opens as a new untitled
     // document.
@@ -769,6 +777,24 @@ fn open_loaded(
     ))
 }
 
+/// The notes of a file of format `format` opened with `warnings` that say it left out something
+/// the file has: writing over the file asks first (`acknowledgeLoss`). EPS has an ordinary Save
+/// path too: its preview, partial-program and damaged-editing fallbacks must ask before
+/// overwriting the richer source they could not fully read.
+fn import_losses(format: &str, warnings: &[String]) -> Vec<String> {
+    warnings
+        .iter()
+        .filter(|w| {
+            is_loss(w)
+                || (format == "eps"
+                    && (matches!(w.as_str(), EDITING_DAMAGED | EDITING_STALE)
+                        || w.starts_with("this file's PostScript couldn't be read")
+                        || w.starts_with("the file was read up to an error")))
+        })
+        .cloned()
+        .collect()
+}
+
 /// Why `file.reopenAsCurves` can't read the active document again: it wasn't just opened from such
 /// a file, or nothing in it would become curves.
 const NOT_REOPENABLE: &str =
@@ -803,7 +829,7 @@ pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
     let bytes = read_file(&path)?;
     let update_links = s.prefs.update_links == "automatically";
     let file = read_for_open(&path, &bytes, Some(path.clone()), &Value::Object(params), update_links, s.prefs.low_res_proxy_eps)?;
-    let Loaded { mut doc, warnings, outlined_fonts, .. } = file.loaded.with_grid_prefs(&s.prefs);
+    let Loaded { mut doc, warnings, outlined_fonts, format, .. } = file.loaded.with_grid_prefs(&s.prefs);
     if outlined_fonts.is_empty() {
         s.doc_mut()?.reopen = None;
         return Err(bad(C, NOTHING_TO_OUTLINE));
@@ -813,6 +839,12 @@ pub(super) fn reopen_as_curves(s: &mut Session, _: &Value) -> Result<Value> {
     doc.title = title;
     crate::cmd::recovery::forget(s, uid);
     s.replace_document(index, doc);
+    // What this read left out of the file (a PDF's layers, read from its PDF part for the curves),
+    // as an open would note it: writing over the file asks first.
+    let losses = import_losses(format.id, &warnings);
+    let st = s.doc_mut()?;
+    st.imported_from = (!losses.is_empty()).then_some(path);
+    st.import_losses = losses;
     Ok(json!({ "outlinedFonts": outlined_fonts, "warnings": warnings }))
 }
 
@@ -1058,7 +1090,7 @@ pub(super) fn raster_doc(name: &str, bytes: &[u8]) -> Result<Document> {
 
 /// Does this import note say that the file has something the document doesn't?
 fn is_loss(note: &str) -> bool {
-    note == vectorcraft_pdf::OFF_ARTBOARD_NOTE || vectorcraft_eps::is_loss(note)
+    note == vectorcraft_pdf::OFF_ARTBOARD_NOTE || note == LAYERS_LEFT_FOR_CURVES || vectorcraft_eps::is_loss(note)
 }
 
 /// Writing the file `target` for document `st`: not over the file `st` was read from when reading

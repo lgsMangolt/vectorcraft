@@ -437,6 +437,18 @@ fn outlinable_fonts_name_what_outlines_missing_would_turn_into_curves() {
 }
 
 #[test]
+fn missing_embedded_families_are_told_without_importing_the_pages() {
+    let opened = |bytes: &[u8]| crate::open_pdf(bytes, None).unwrap().missing_embedded_families();
+    // The family the import would turn into curves, named the same.
+    let bytes = two_line_pdf(SOURCE_SERIF.to_vec(), "Installed", uninstalled_serif(), "Serif Hamburg");
+    let text = import_with_report(&bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(opened(&bytes), text.outlinable_fonts);
+    // A missing font the file doesn't carry, and an installed one: none.
+    assert!(opened(&unembedded_font_pdf("NoSuchFontAtAll", "Plain")).is_empty());
+    assert!(opened(&one_line_pdf(SOURCE_SERIF.to_vec(), "Installed")).is_empty());
+}
+
+#[test]
 fn outlines_missing_keeps_text_whose_font_is_not_in_the_file() {
     // A hand-written PDF: /Type1 /BaseFont /NoSuchFontAtAll, without FontFile.
     let r = import_with_report(

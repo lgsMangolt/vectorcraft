@@ -549,6 +549,25 @@ fn an_ai_read_from_its_editing_copy_gets_no_choice() {
     assert_eq!(d.fields["curves"], false);
 }
 
+/// A PDF that carries editing data, read from it with its type as type, whose page draws text in
+/// a missing font that the file carries, is offered curves: the reopen reads its PDF part.
+#[test]
+fn a_pdf_read_from_its_editing_copy_with_a_missing_font_it_carries_offers_curves() {
+    let root = folder("pdf-editing-choice");
+    let mut app = app_for(&root);
+    let pdf = root.join("client.pdf");
+    let data = vectorcraft_testkit::ai::typed_data_in("ZzMissingFamily-Regular");
+    std::fs::write(&pdf, vectorcraft_testkit::ai::pdf_with_font(&data, "Gagaku", "SourceSans9-Regular", &vectorcraft_testkit::pdf::missing_font()))
+        .unwrap();
+    open(&mut app, &pdf);
+    assert_eq!(texts(&app), 1, "read from its editing copy");
+    let d = app.ui.dialog.as_ref().filter(|d| d.kind == KIND).expect("Missing Fonts");
+    assert_eq!(d.fields["curves"], true);
+    set(&mut app, "answer", json!("curves"));
+    super::super::confirm(&mut app).unwrap();
+    assert_eq!(texts(&app), 0, "its PDF part, the missing font as curves");
+}
+
 /// Opened again after an edit (`ui.missingFontsDialog`, as Find in Folder… does), the dialog no
 /// longer offers curves: the reopen would be refused.
 #[test]

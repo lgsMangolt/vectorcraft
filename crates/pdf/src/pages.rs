@@ -271,6 +271,26 @@ impl Opened {
         has_private_data_keys(&self.pdf)
     }
 
+    /// The families of the fonts the pages list that the file carries and that aren't available
+    /// here, each once in the order met: the type `textAs: outlinesMissing` may turn into curves,
+    /// told without importing any page (so whether any text shows in them isn't known).
+    pub fn missing_embedded_families(&self) -> Vec<String> {
+        let mut families = None;
+        let mut out: Vec<String> = vec![];
+        for (name, embedded) in crate::import_scan::resource_fonts(&self.pdf) {
+            if !embedded {
+                continue;
+            }
+            let all = families.get_or_insert_with(crate::import_text::Families::available);
+            if let Some(family) = crate::import_text::missing_family(all, &name)
+                && !out.contains(&family)
+            {
+                out.push(family);
+            }
+        }
+        out
+    }
+
     /// The File Info, as [`crate::file_info`] reads it.
     pub fn file_info(&self) -> crate::FileInfo {
         crate::file_info::file_info_in(&self.pdf)

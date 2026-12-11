@@ -126,11 +126,13 @@ prints exactly like the PDF (FONT.1).
   outlinesMissing`, in the same tab (history cleared, as Revert does) → `{outlinedFonts,
   warnings}`. It is offered only when the open found text that would become curves: text in a
   font missing here that the file carries, read from the PDF part (the open's PDF reader names
-  those families in every mode, `ImportReport.outlinable_fonts`). It refuses ("only a PDF, .ai
-  or .ait file just opened from disk with text in a missing font that it carries can be
+  those families in every mode, `ImportReport.outlinable_fonts`), or, for a .pdf read from its
+  editing copy, the fonts its pages list that are missing here and that it carries
+  (`Opened::missing_embedded_families`, read without importing the pages). It refuses ("only a
+  PDF, .ai or .ait file just opened from disk with text in a missing font that it carries can be
   reopened…") a document not opened from such a file on disk (an SVG, a file opened from its
-  bytes), one with no such text (fonts installed, missing fonts the file doesn't carry, a file
-  read from its editing copy), and one saved since; it refuses a document edited since it
+  bytes), one with no such text (fonts installed, missing fonts the file doesn't carry, a `.ai`
+  or `.ait` with editing data, read from it or not), and one saved since; it refuses a document edited since it
   opened (undo the edits or revert first; a selection doesn't count). When the file read again
   has no such text any more (changed on disk), the document is left untouched, the error says
   so, and the document can no longer be reopened as curves.
@@ -161,8 +163,13 @@ prints exactly like the PDF (FONT.1).
   first read from its PDF part with `outlinesMissing`: when that turns some text into curves,
   the PDF part is the document, with the warning "this file's layers (its editing data) weren't
   read: its PDF part opened instead, with the text in its missing fonts as curves"; otherwise it
-  is read from its editing copy as before. Opened as text, it is read from its editing copy and
-  isn't offered curves.
+  is read from its editing copy as before. Opened as text (the preference at Ask, the usual
+  case for a client's PDF), it is read from its editing copy and is offered curves when it
+  carries a missing font: the reopen reads its PDF part as above. That warning counts as a loss,
+  like the other "layers weren't read" notes: writing the document over the file it came from
+  (opened or reopened so) asks first (`acknowledgeLoss`), since that would drop its editing data.
+  A `.ai` or `.ait` whose editing data can't be read opens from its PDF part, its type as type,
+  and isn't offered curves: reopened, it would read the same way.
 - Next: FONT.2, offering similar free fonts in place of the missing ones.
 
 ## Fork identity and native control (local setup, 2026-11-05)
