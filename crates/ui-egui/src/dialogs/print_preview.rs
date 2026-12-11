@@ -1,0 +1,397 @@
+//! Print Preview (Visualizar impressão): a large window over the app, 24 points in from its edges,
+//! showing each sheet as it prints. On top the print preset (and Save Preset…), Options… (back to
+//! the Print dialog), Print, Zoom and Close; on the left the tools (Selection S, Imposition I, Cut
+//! Marks C, Zoom Z); in the middle the sheet ([`sheet`]); below it the summary line beside Print
+//! ([`super::print_summary`]) and the footer: the sheet tabs (Page Up, Page Down), the paper and the
+//! printer. Everything shown comes from `print.preview`: the window lays nothing out itself.
+//!
+//! It opens from the Print dialog's Print Preview… button ([`open_from_print`]) and from File ›
+//! Print Preview… (`ui.printPreview`, [`open_from_menu`]). Its fields are the Print dialog's (the
+//! print settings, `printer`, `toFile`, `preset`…), so `ui.dialog.set` fills it as it fills that
+//! dialog, sections' settings included (`imposition.columns`), plus its own: `__from` (`print` or
+//! `menu`), `__tool` (`select`, `impose`, `marks` or `zoom`; at first `impose` with imposition on,
+//! else `select`), `__zoom` (`page`, `width`, `50`, `100` or `200`), `__sheet` (the sheet shown,
+//! 0-based), `__selected` (0-based slots) and `__undo` (earlier `imposition` values, at most 100).
+//!
+//! Close and Escape (`ui.dialog.cancel`, [`close`]) go back to the Print dialog with the fields as
+//! they are when it was opened from there; opened from the menu they keep the settings with the
+//! document (`print.setup`, as the Print dialog's Done does) and close. Print (`ui.dialog.confirm`)
+//! keeps them and prints, as the Print dialog's Print does.
+
+mod sheet;
+
+use serde_json::{Value, json};
+use vectorcraft_pdf::{Choice, Media, Orientation, PrintSettings};
+
+use super::print;
+use super::{DialogSpec, print_summary};
+use crate::state::Dialog;
+use crate::theme::{self, Tokens};
+use crate::{VectorcraftApp, icons, widgets};
+
+pub(super) const KIND: &str = "printPreview";
+
+pub(super) const SPEC: DialogSpec =
+    DialogSpec { window: Some(show), heading: |_| tl!("Print Preview").into(), confirm, ok: Some("Print"), ..DialogSpec::FORM };
+
+/// Where the window was opened from: `print` (the Print dialog) or `menu`.
+const FROM: &str = "__from";
+const TOOL: &str = "__tool";
+const ZOOM: &str = "__zoom";
+const SHEET: &str = "__sheet";
+const SELECTED: &str = "__selected";
+const UNDO: &str = "__undo";
+/// The fields only the window has, which the Print dialog leaves out.
+const OWN: [&str; 5] = [FROM, TOOL, ZOOM, SELECTED, UNDO];
+
+/// The tools: field value, name, key and icon.
+const TOOLS: [(&str, &str, egui::Key, &str); 4] = [
+    ("select", "Selection", egui::Key::S, "tool-selection"),
+    ("impose", "Imposition", egui::Key::I, "tool-rect-grid"),
+    ("marks", "Cut Marks", egui::Key::C, "tool-scissors"),
+    ("zoom", "Zoom", egui::Key::Z, "tool-zoom"),
+];
+
+/// The zooms: field value and name.
+const ZOOMS: [(&str, &str); 5] = [("page", "Full Page"), ("width", "Page Width"), ("50", "50%"), ("100", "100%"), ("200", "200%")];
+
+/// The room between the window and the app's edges (points).
+const EDGE: f32 = 24.0;
+/// The window's inner margin (points).
+const MARGIN: i8 = 12;
+/// The height of the summary line and the footer below the sheet (points).
+const BOTTOM: f32 = 66.0;
+
+/// File › Print Preview…: open the window on the document's print settings and the printer used
+/// last, as the Print dialog opens; Close keeps the settings with the document.
+pub fn open_from_menu(app: &mut VectorcraftApp) -> Result<Value, String> {
+    print::open(app)?;
+    if let Some(d) = app.ui.dialog.as_mut() {
+        open_from(d, "menu");
+    }
+    Ok(Value::Null)
+}
+
+/// The Print dialog's Print Preview… button: the dialog `d` becomes the window, with its fields as
+/// they are; Close goes back to it.
+pub(super) fn open_from_print(d: &mut Dialog) {
+    open_from(d, "print");
+}
+
+fn open_from(d: &mut Dialog, from: &str) {
+    d.kind = KIND.into();
+    let imposed = serde_json::from_value::<PrintSettings>(print::settings(d)).ok().is_some_and(|s| s.imposed().is_some());
+    d.fields.insert(FROM.into(), json!(from));
+    d.fields.insert(TOOL.into(), json!(if imposed { "impose" } else { "select" }));
+    d.fields.insert(ZOOM.into(), json!(ZOOMS[0].0));
+    d.fields.entry(SHEET).or_insert(json!(0));
+    d.fields.insert(SELECTED.into(), json!([]));
+    d.fields.insert(UNDO.into(), json!([]));
+}
+
+/// Close (and Escape, `ui.dialog.cancel`): back to the Print dialog with the fields as they are when
+/// opened from it; else keep the settings with the document (settings that can't print keep the
+/// window open) and close.
+pub fn close(app: &mut VectorcraftApp) -> Result<Value, String> {
+    let Some(mut d) = app.ui.dialog.clone().filter(|d| d.kind == KIND) else { return Err("Print Preview is not open".into()) };
+    if d.str(FROM) == "print" {
+        back_to_print(app, d);
+        return Ok(Value::Null);
+    }
+    print::stop_saving_preset(&mut d);
+    d.fields.insert("discard".into(), json!(true));
+    print::confirm(app, &d)
+}
+
+/// Options… (and Close when opened from it): the Print dialog with these fields.
+fn back_to_print(app: &mut VectorcraftApp, mut d: Dialog) {
+    d.kind = print::KIND.into();
+    for k in OWN {
+        d.fields.remove(k);
+    }
+    app.ui.dialog = Some(d);
+}
+
+/// Print: keep the settings with the document and print them, as the Print dialog's Print does (a
+/// preset name being typed is dropped).
+fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
+    let mut d = d.clone();
+    print::stop_saving_preset(&mut d);
+    d.fields.remove("discard");
+    print::confirm(app, &d)
+}
+
+/// Step the zoom `steps` levels (positive: in), Full Page and Page Width before 50%.
+fn step_zoom(d: &mut Dialog, steps: i32) {
+    let at = ZOOMS.iter().position(|(z, _)| *z == d.str(ZOOM)).unwrap_or(0) as i32;
+    let to = (at + steps).clamp(0, ZOOMS.len() as i32 - 1) as usize;
+    d.fields.insert(ZOOM.into(), json!(ZOOMS[to].0));
+}
+
+/// What the window does once drawn.
+enum Act {
+    Print,
+    Options,
+    Close,
+}
+
+fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
+    let Some(mut d) = app.ui.dialog.clone() else { return };
+    let t = Tokens::get(ctx);
+    let shown = print::preview_of(app, ctx, &print::settings(&d));
+    let pv: &Result<Value, String> = &shown;
+    let sheets = pv.as_ref().ok().and_then(|v| v["sheets"].as_array()).map(Vec::as_slice).unwrap_or_default();
+    keys(ctx, &mut d, sheets.len());
+    let index = (d.f64(SHEET, 0.0).max(0.0) as usize).min(sheets.len().saturating_sub(1));
+    let mut act = None;
+    let outer = ctx.content_rect().shrink(EDGE);
+    let inner = (outer.size() - egui::Vec2::splat(2.0 * f32::from(MARGIN) + 2.0)).max(egui::vec2(200.0, 200.0));
+    let dim = super::modal::backdrop();
+    egui::Area::new(dim.id).order(dim.order).fixed_pos(egui::Pos2::ZERO).show(ctx, |ui| {
+        // Not focusable: Tab goes through the window's controls.
+        ui.allocate_rect(ctx.content_rect(), egui::Sense::CLICK);
+    });
+    let title = tl!("Print Preview");
+    egui::Window::new(title)
+        .id(egui::Id::unique("dialog-print-preview"))
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .title_bar(false)
+        .fixed_pos(outer.min)
+        .fixed_size(inner)
+        .frame(egui::Frame::window(&ctx.global_style()).fill(t.panel).inner_margin(egui::Margin::same(MARGIN)))
+        .show(ctx, |ui| {
+            ui.set_min_size(inner);
+            let name = app.session.active().map(|st| st.title()).unwrap_or_default();
+            let heading = if name.is_empty() { title.to_string() } else { format!("{title} — {name}") };
+            ui.label(egui::RichText::new(heading).font(theme::semibold(15.0)).color(t.text_strong));
+            top_bar(app, ui, &mut d, &mut act);
+            ui.separator();
+            let middle = egui::vec2(ui.available_width(), (ui.available_height() - BOTTOM).max(80.0));
+            ui.allocate_ui_with_layout(middle, egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                tools(ui, &mut d);
+                ui.add_space(6.0);
+                ui.allocate_ui(ui.available_size(), |ui| match sheets.get(index) {
+                    Some(sheet) => sheet::show(app, ui, &mut d, sheet),
+                    None => nothing(app, ui, pv),
+                });
+            });
+            ui.separator();
+            summary(ui, &d, pv);
+            footer(ui, &mut d, sheets, index, &mut act);
+        });
+    app.ui.dialog = Some(d.clone());
+    let r = match act {
+        Some(Act::Print) => super::confirm(app).map(|_| ()),
+        Some(Act::Options) => {
+            back_to_print(app, d);
+            Ok(())
+        }
+        Some(Act::Close) => close(app).map(|_| ()),
+        None => Ok(()),
+    };
+    if let Err(e) = r {
+        app.status(e);
+    }
+}
+
+/// Page Up and Page Down step through the sheets; S, I, C and Z pick the tools (not while a field
+/// takes the keys).
+fn keys(ctx: &egui::Context, d: &mut Dialog, sheets: usize) {
+    if ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    let at = d.f64(SHEET, 0.0).max(0.0) as usize;
+    let (up, down) =
+        ctx.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp), i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown)));
+    if up {
+        d.fields.insert(SHEET.into(), json!(at.min(sheets.saturating_sub(1)).saturating_sub(1)));
+    }
+    if down {
+        d.fields.insert(SHEET.into(), json!((at + 1).min(sheets.saturating_sub(1))));
+    }
+    for (tool, _, key, _) in TOOLS {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+            d.fields.insert(TOOL.into(), json!(tool));
+        }
+    }
+}
+
+/// The ring a control the keyboard is on gets.
+fn ring(ui: &egui::Ui, resp: &egui::Response) {
+    if resp.has_focus() {
+        let t = Tokens::get(ui.ctx());
+        ui.painter().rect_stroke(resp.rect.expand(1.5), 5.0, egui::Stroke::new(2.0, t.accent_strong), egui::StrokeKind::Outside);
+    }
+}
+
+/// The bar on top: the print preset and Save Preset…, Options…, Print, Zoom and Close.
+fn top_bar(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, act: &mut Option<Act>) {
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| print::preset_rows(app, ui, d));
+        ui.add_space(12.0);
+        let r = widgets::flat_button_fit(ui, tl!("Options…"), 72.0).on_hover_text(tl!("Back to the Print dialog"));
+        ring(ui, &r);
+        if r.clicked() {
+            *act = Some(Act::Options);
+        }
+        let r = widgets::primary_button(ui, tl!("Print"));
+        ring(ui, &r);
+        if r.clicked() {
+            *act = Some(Act::Print);
+        }
+        ui.add_space(12.0);
+        ui.label(tl!("Zoom:"));
+        let names: Vec<&str> = ZOOMS.iter().map(|(_, n)| tl!(n)).collect();
+        let at = ZOOMS.iter().position(|(z, _)| *z == d.str(ZOOM)).unwrap_or(0);
+        if let Some(i) = widgets::dropdown_names_named(ui, "print-preview-zoom", Some(tl!("Zoom")), names[at], &names, 120.0) {
+            d.fields.insert(ZOOM.into(), json!(ZOOMS[i].0));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            let r = widgets::secondary_button(ui, tl!("Close")).on_hover_text(tl!("Close (Esc)"));
+            ring(ui, &r);
+            if r.clicked() {
+                *act = Some(Act::Close);
+            }
+        });
+    });
+}
+
+/// The tools column: each tool's icon with its key in the corner.
+fn tools(ui: &mut egui::Ui, d: &mut Dialog) {
+    let t = Tokens::get(ui.ctx());
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (tool, name, key, icon) in TOOLS {
+            let selected = d.str(TOOL) == tool;
+            let label = format!("{} ({})", tl!(name), key.name());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::click());
+            let bg = if selected {
+                t.tool_active
+            } else if resp.hovered() {
+                t.hover
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            ui.painter().rect_filled(rect, 5.0, bg);
+            icons::paint(ui, icon, rect.shrink(9.0).translate(egui::vec2(-2.0, -2.0)), if selected { t.text_strong } else { t.icon });
+            ui.painter().text(rect.right_bottom() - egui::vec2(3.0, 2.0), egui::Align2::RIGHT_BOTTOM, key.name(), theme::semibold(10.0), t.text_dim);
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label));
+            ring(ui, &resp);
+            if resp.on_hover_text(label.as_str()).clicked() {
+                d.fields.insert(TOOL.into(), json!(tool));
+            }
+        }
+    });
+}
+
+/// What the middle shows without a sheet: no document, nothing to print, or settings that can't
+/// print.
+fn nothing(app: &VectorcraftApp, ui: &mut egui::Ui, pv: &Result<Value, String>) {
+    let t = Tokens::get(ui.ctx());
+    let view = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(view, 0.0, t.pasteboard);
+    let text = match pv {
+        _ if app.session.active().is_none() => tl!("Open a document to preview its pages"),
+        Ok(_) => tl!("Nothing to print"),
+        Err(_) => tl!("Can't print these settings: see the summary"),
+    };
+    ui.painter().text(view.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(13.0), t.text_dim);
+    ui.allocate_rect(view, egui::Sense::hover());
+}
+
+/// The printer the job goes to, as the window names it.
+fn printer_name(d: &Dialog) -> String {
+    print::destination(d).to_string()
+}
+
+/// The summary line, right-aligned above Print.
+fn summary(ui: &mut egui::Ui, d: &Dialog, pv: &Result<Value, String>) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.set_height(24.0);
+        let (text, problem) = match pv {
+            Ok(v) => {
+                print_summary::line(v, &printer_name(d), super::save_pdf::get(d, "copies").as_u64().unwrap_or(1).min(u64::from(u32::MAX)) as u32)
+            }
+            Err(e) => (crate::i18n::msg(e), true),
+        };
+        print_summary::show(ui, &text, problem);
+    });
+}
+
+/// The footer: the sheet tabs, the paper and its orientation, the printer and Print.
+fn footer(ui: &mut egui::Ui, d: &mut Dialog, sheets: &[Value], index: usize, act: &mut Option<Act>) {
+    let t = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        let r = widgets::icon_button_enabled(ui, "chevron-left", tl!("Previous sheet (Page Up)"), false, index > 0, 22.0);
+        ring(ui, &r);
+        if r.clicked() {
+            d.fields.insert(SHEET.into(), json!(index - 1));
+        }
+        let shown_key = egui::Id::unique("print-preview-tab-shown");
+        let moved = ui.ctx().data(|m| m.get_temp::<usize>(shown_key)) != Some(index);
+        ui.ctx().data_mut(|m| m.insert_temp(shown_key, index));
+        let width = (ui.available_width() * 0.45).max(120.0);
+        egui::ScrollArea::horizontal().id_salt("print-preview-tabs").max_width(width).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for i in 0..sheets.len() {
+                    let r = sheet_tab(ui, i, i == index);
+                    if i == index && moved {
+                        r.scroll_to_me(None);
+                    }
+                    if r.clicked() {
+                        d.fields.insert(SHEET.into(), json!(i));
+                    }
+                }
+            });
+        });
+        let r = widgets::icon_button_enabled(ui, "chevron-right", tl!("Next sheet (Page Down)"), false, index + 1 < sheets.len(), 22.0);
+        ring(ui, &r);
+        if r.clicked() {
+            d.fields.insert(SHEET.into(), json!(index + 1));
+        }
+        ui.add_space(12.0);
+        if let Some(sheet) = sheets.get(index) {
+            let paper = serde_json::from_value::<Media>(super::save_pdf::get(d, "media").clone()).map(|m| tl!(m.label())).unwrap_or_default();
+            let orientation = serde_json::from_value::<Orientation>(sheet["orientation"].clone()).ok();
+            let turn = orientation
+                .and_then(|o| Orientation::ALL.iter().position(|x| *x == o))
+                .and_then(|i| Orientation::LABELS.get(i))
+                .map_or("", |l| tl!(l));
+            ui.label(egui::RichText::new(format!("{paper} {turn}")).color(t.text));
+        }
+        ui.add_space(12.0);
+        let printer = crate::i18n::fmt(tl!("Printer: {name}"), &[("name", &printer_name(d))]);
+        ui.label(egui::RichText::new(printer).color(t.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = widgets::primary_button(ui, tl!("Print"));
+            ring(ui, &r);
+            if r.clicked() {
+                *act = Some(Act::Print);
+            }
+        });
+    });
+}
+
+/// The tab of sheet `i` (0-based): "Sheet 1"…
+fn sheet_tab(ui: &mut egui::Ui, i: usize, selected: bool) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    let text = crate::i18n::fmt(tl!("Sheet {n}"), &[("n", &(i + 1).to_string())]);
+    let font = if selected { theme::semibold(12.5) } else { egui::FontId::proportional(12.5) };
+    let galley = ui.painter().layout_no_wrap(text.clone(), font, t.text);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + 16.0, 24.0), egui::Sense::click());
+    if selected {
+        ui.painter().rect_filled(rect, 4.0, t.tool_active);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 4.0, t.hover);
+    }
+    let color = if selected { t.text_strong } else { t.text };
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, &text));
+    ring(ui, &resp);
+    resp
+}
+
+#[cfg(test)]
+pub(super) use sheet::{ART as ART_TEXTURE, slot_label};

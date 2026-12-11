@@ -115,6 +115,10 @@ pub struct PageSummary {
     /// With imposition, the grid's slots across then down.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<CellSummary>,
+    /// With imposition and its cut marks, the grid's cut marks on the page: one `[x0, y0, x1, y1]`
+    /// line each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<[f64; 4]>,
 }
 
 /// One slot of an imposed sheet, as [`preview`] lists it.
@@ -335,6 +339,9 @@ impl<'a> Job<'a> {
 pub fn preview(doc: &Document, set: &PrintSettings) -> Result<PrintPreview, PdfError> {
     let job = Job::new(doc, set, false)?;
     let custom = set.imposed().is_some_and(|i| i.fill == ImpositionFill::Custom);
+    // As the printed sheet draws them: an imposed sheet has no trim marks of its own.
+    let printer_marks = PrinterMarks { trim: false, ..set.marks.printer_marks() };
+    let cut_marks = set.imposed().is_some_and(|i| i.cut_marks);
     let sheets = job
         .sheets
         .iter()
@@ -366,6 +373,17 @@ pub fn preview(doc: &Document, set: &PrintSettings) -> Result<PrintPreview, PdfE
                         }
                     })
                     .collect(),
+                marks: if cut_marks {
+                    grid_cuts(&printer_marks, l)
+                        .into_iter()
+                        .map(|(a, b)| {
+                            let (a, b) = (l.view * a, l.view * b);
+                            [a.x, a.y, b.x, b.y]
+                        })
+                        .collect()
+                } else {
+                    vec![]
+                },
             })
         })
         .collect();
@@ -599,11 +617,7 @@ fn marks_art(
 ) -> Option<Node> {
     let imposed = !l.cells.is_empty();
     let marks = if imposed { PrinterMarks { trim: false, ..*marks } } else { *marks };
-    let cuts = if imposed && cut_marks {
-        marks.grid_cuts(l.trim, &cut_lines(l, |r| [r.x0, r.x1]), &cut_lines(l, |r| [r.y0, r.y1]), l.bleed)
-    } else {
-        vec![]
-    };
+    let cuts = if cut_marks { grid_cuts(&marks, l) } else { vec![] };
     if !marks.any() && cuts.is_empty() {
         return None;
     }
@@ -622,6 +636,14 @@ fn marks_art(
     }
     let boxes = PageBoxes::new(l.trim, l.bleed, &marks);
     crate::marks::art(doc, &marks, &boxes, l.bleed, &info, &cuts)
+}
+
+/// The cut marks of imposed sheet `l` (drawing space; none without slots).
+fn grid_cuts(marks: &PrinterMarks, l: &Layout) -> Vec<(kurbo::Point, kurbo::Point)> {
+    if l.cells.is_empty() {
+        return vec![];
+    }
+    marks.grid_cuts(l.trim, &cut_lines(l, |r| [r.x0, r.x1]), &cut_lines(l, |r| [r.y0, r.y1]), l.bleed)
 }
 
 /// The cut lines of imposed sheet `l` along one axis: both `edges` of every slot (drawing space),

@@ -1338,7 +1338,12 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
         "Cmd+P",
         "{} open the Print dialog (dialog `print`: the print.setup settings, preset (setting it loads that print preset; Save Preset… saves them as one), printer, toFile; Print keeps the settings with the document and prints, Done (discard: true) only keeps them); with params {preset? (a print preset's name: its settings instead of the document's), settings? (over the document's or the preset's), printer? (print.printers name; \"\" the default), toFile?, path?, format?: pdf|postscript, level?, flattenerPreset? (as engine file.print)} print without it: the print-ready PDF (engine file.print) goes to the printer → {pages, printer, printed: true, warnings}; with toFile, a path or no printing here (no print service) it is saved as a PDF at path (else a picked file, the web downloads it) → {path, pages, printed: false, warnings}; a PostScript file (format postscript, or a .ps path) is always saved that way",
     ),
-    ("ui.printPreview", "Print Preview…", "", "{} open Print Preview with the print settings saved with the document (for now the Print dialog)"),
+    (
+        "ui.printPreview",
+        "Print Preview…",
+        "",
+        "{} open Print Preview (dialog kind printPreview), a large window showing each sheet as it prints, with the print settings saved with the document and the printer used last; its fields are the Print dialog's (ui.dialog.set takes imposition.columns and the like) plus __tool, __zoom, __sheet; ui.dialog.confirm prints, ui.dialog.cancel (Close) keeps the settings with the document",
+    ),
     (
         "print.printers",
         "Printers",

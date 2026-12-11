@@ -86,6 +86,8 @@ pub mod plugin;
 mod png_options;
 pub mod print;
 pub mod print_presets;
+pub mod print_preview;
+mod print_summary;
 mod psd_options;
 pub mod raster_effects;
 pub mod rearrange_artboards;
@@ -378,6 +380,7 @@ registry! {
     Print: [print::KIND] => print::SPEC,
     PrintPreset: [print::PRESET_KIND] => print::PRESET_SPEC,
     PrintPresets: [print_presets::KIND] => print_presets::SPEC,
+    PrintPreview: [print_preview::KIND] => print_preview::SPEC,
     Plugin: [plugin::KIND] => plugin::SPEC,
     PluginExport: [plugin::EXPORT_KIND] => plugin::EXPORT_SPEC,
     ScriptCheck: [script_check::KIND] => script_check::SPEC,
@@ -444,7 +447,8 @@ fn spec(kind: &str) -> &'static DialogSpec {
 
 /// Whether `ui.dialog.set` can set `field` on `d`: a field it holds, a `__` field (the dialog's
 /// own state), `discard` on a dialog with a discard button, `preview` on one with a live preview,
-/// one of its spec's `inputs` for its kind, or one it `passes` on.
+/// one of its spec's `inputs` for its kind, one it `passes` on, or on the Print dialogs a setting
+/// inside a section (`imposition.columns`).
 pub fn accepts_field(d: &Dialog, field: &str) -> bool {
     let spec = spec(&d.kind);
     d.fields.contains_key(field)
@@ -453,14 +457,20 @@ pub fn accepts_field(d: &Dialog, field: &str) -> bool {
         || (field == "preview" && spec.preview)
         || (spec.inputs)(&d.kind).contains(&field)
         || (spec.passes)(d, field)
+        || print::takes_path(&d.kind, field)
 }
 
 /// Set `field` of `d` to `value` for `ui.dialog.set`, as the dialog's own control for it does: a
 /// Pattern Brush Options corner tile set this way is saved by OK, as one chosen from its menu is,
 /// an Edit Data Set field set this way is no longer the row's empty text value, and a Layer
 /// Options setting set this way for several rows is sent to every row (Template also sets Lock
-/// and Dim Images, as its checkbox does).
+/// and Dim Images, as its checkbox does). A Print dialog's `imposition.columns` sets `columns` in
+/// its `imposition`, as the dialog's own field does.
 pub fn set_field(d: &mut Dialog, field: String, value: Value) {
+    if print::takes_path(&d.kind, &field) && !d.fields.contains_key(&field) {
+        save_pdf::set(d, &field, value);
+        return;
+    }
     if d.kind == brush_options::KIND {
         brush_art_options::note_set(d, &field);
     }
@@ -521,9 +531,16 @@ pub(crate) fn field_set(app: &mut VectorcraftApp, field: &str, old: Option<&Valu
 }
 
 /// Close the open dialog as Cancel does, rolling back a live preview and showing the dialog it was
-/// opened over (`ui.dialog.cancel`).
+/// opened over (`ui.dialog.cancel`). Print Preview closes as its Close does.
 pub fn cancel(app: &mut VectorcraftApp) {
     missing_fonts::requeue_replaced(app);
+    if app.ui.dialog.as_ref().is_some_and(|d| d.kind == print_preview::KIND) {
+        if let Err(e) = print_preview::close(app) {
+            app.status(e);
+        }
+        settle(app);
+        return;
+    }
     if let Some(d) = app.ui.dialog.take() {
         if d.kind == swatch_conflict::KIND {
             crate::placing::cancel_swatch_paste(app);
@@ -812,6 +829,9 @@ mod tests_print;
 
 #[cfg(test)]
 mod tests_print_presets;
+
+#[cfg(test)]
+mod tests_print_preview;
 
 #[cfg(test)]
 mod tests_print_advanced;

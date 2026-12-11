@@ -1,0 +1,322 @@
+//! The sheet in the Print Preview window: the white paper with its imageable area dashed, the art
+//! of each slot as it prints, the cut marks, and with the Imposition tool each slot's page number
+//! and name. A slot that asks for a page that doesn't exist has an error border, icon and text.
+//! Everything is placed as `print.preview` lays it out.
+//!
+//! The art is one texture per artboard, shared by every slot that prints it (a 2 × 5 grid of page 1
+//! renders page 1 once), and kept until the document, the layers or the size changes. Only the
+//! sheet shown is drawn.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde_json::Value;
+use vectorcraft_geom::Rect as DRect;
+use vectorcraft_pdf::PrintLayers;
+
+use super::super::print::rect_of;
+use super::super::save_pdf::{choice, get};
+use super::{SELECTED, TOOL, ZOOM};
+use crate::state::Dialog;
+use crate::theme::{self, Tokens};
+use crate::{VectorcraftApp, widgets};
+
+/// The name of the art textures.
+pub(in crate::dialogs) const ART: &str = "print-preview-sheet-art";
+
+/// Room around the sheet (points).
+const PAD: f32 = 24.0;
+/// The longest side of an art texture (pixels).
+const MAX_PX: f64 = 2048.0;
+/// Art textures are sized in steps of this many pixels, so a small change of size reuses them.
+const PX_STEP: f64 = 128.0;
+
+/// One piece of art on the sheet: the artboard it prints (its 1-based page; 0 for all the art),
+/// the part of the document (document space) and where it goes (document space → the page, pt).
+struct Draw {
+    page: u64,
+    area: DRect,
+    transform: [f64; 6],
+}
+
+/// The art textures shown, by page: the stamp they were made for, the region they hold and the
+/// texture.
+#[derive(Clone, Default)]
+struct Cache(HashMap<u64, (egui::Id, DRect, egui::TextureHandle)>);
+
+/// Draw sheet `sheet` (one of `print.preview`'s `sheets`) at the zoom `__zoom` asks for, filling
+/// `ui`'s room; the mouse wheel over it steps the zoom, and the Zoom tool zooms in with a click
+/// (out with a secondary click).
+pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, sheet: &Value) {
+    let t = Tokens::get(ui.ctx());
+    let view = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(view, 0.0, t.pasteboard);
+    let size = egui::vec2(sheet["width"].as_f64().unwrap_or(0.0) as f32, sheet["height"].as_f64().unwrap_or(0.0) as f32);
+    let fit = match d.str(ZOOM).as_str() {
+        "width" => (view.width() - 2.0 * PAD - ui.spacing().scroll.bar_width) / size.x,
+        "50" => 0.5,
+        "100" => 1.0,
+        "200" => 2.0,
+        _ => ((view.width() - 2.0 * PAD) / size.x).min((view.height() - 2.0 * PAD) / size.y),
+    };
+    if !(fit.is_finite() && fit > 0.0) {
+        return;
+    }
+    if ui.rect_contains_pointer(view) {
+        let steps = wheel_steps(ui.ctx());
+        if steps != 0 {
+            super::step_zoom(d, steps);
+        }
+    }
+    let zoom_tool = d.str(TOOL) == "zoom";
+    let wheel_off = egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() };
+    egui::ScrollArea::both().id_salt("print-preview-sheet").auto_shrink([false, false]).scroll_source(wheel_off).show(ui, |ui| {
+        let room = ui.available_size();
+        let content = egui::vec2((size.x * fit + 2.0 * PAD).max(room.x), (size.y * fit + 2.0 * PAD).max(room.y));
+        // Not focusable: Tab goes through the slots.
+        let (area, resp) = ui.allocate_exact_size(content, egui::Sense::CLICK);
+        let page = egui::Rect::from_center_size(area.center(), size * fit);
+        let slots = draw(app, ui, d, sheet, page, fit);
+        if zoom_tool {
+            let (zoom_in, zoom_out) = (resp.clicked() || slots.0, resp.secondary_clicked() || slots.1);
+            if zoom_in != zoom_out {
+                super::step_zoom(d, if zoom_in { 1 } else { -1 });
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
+            }
+        }
+    });
+}
+
+/// The zoom steps the mouse wheel turned this frame (up: in), a notch each.
+fn wheel_steps(ctx: &egui::Context) -> i32 {
+    let key = egui::Id::unique("print-preview-wheel");
+    let turned: f32 = ctx.input(|i| {
+        i.events
+            .iter()
+            .map(|e| match e {
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y / 50.0,
+                egui::Event::MouseWheel { delta, .. } => delta.y,
+                _ => 0.0,
+            })
+            .sum()
+    });
+    if turned == 0.0 {
+        return 0;
+    }
+    let total = ctx.data(|m| m.get_temp::<f32>(key)).unwrap_or(0.0) + turned;
+    let steps = total.trunc().clamp(-5.0, 5.0);
+    ctx.data_mut(|m| m.insert_temp(key, total - total.trunc()));
+    steps as i32
+}
+
+/// Draw the paper of `sheet` at `page` (`fit` points per pt) and what it prints, and the slots →
+/// whether a slot was clicked, and whether one was clicked with the secondary button.
+fn draw(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &Dialog, sheet: &Value, page: egui::Rect, fit: f32) -> (bool, bool) {
+    let t = Tokens::get(ui.ctx());
+    let painter = ui.painter().clone();
+    painter.rect_filled(page.translate(egui::vec2(2.0, 2.0)), 0.0, egui::Color32::from_black_alpha(60));
+    // The paper, as it prints.
+    painter.rect_filled(page, 0.0, egui::Color32::WHITE);
+    let clip = painter.with_clip_rect(page);
+    let to_screen = |x: f64, y: f64| page.min + egui::vec2(x as f32, y as f32) * fit;
+    let draws = draws_of(sheet);
+    let layers = choice::<PrintLayers>(d, "printLayers").unwrap_or(PrintLayers::VisiblePrintable);
+    let textures = textures(app, ui.ctx(), &draws, layers, fit);
+    for dr in &draws {
+        let Some((region, tex)) = textures.get(&dr.page) else { continue };
+        let [a, b, c, dd, e, f] = dr.transform;
+        let at = |x: f64, y: f64| to_screen(a * x + c * y + e, b * x + dd * y + f);
+        let uv = |x: f64, y: f64| egui::pos2(((x - region.x0) / region.width()) as f32, ((y - region.y0) / region.height()) as f32);
+        let mut mesh = egui::Mesh::with_texture(tex.id());
+        let r = dr.area;
+        for (x, y) in [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)] {
+            mesh.vertices.push(egui::epaint::Vertex { pos: at(x, y), uv: uv(x, y), color: egui::Color32::WHITE });
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        clip.add(mesh);
+    }
+    // The imageable area inside the device's margin.
+    let margin = get(d, "margin").as_f64().unwrap_or(0.0) as f32 * fit;
+    if margin > 0.5 {
+        let r = page.shrink(margin);
+        let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        clip.extend(egui::Shape::dashed_line(&corners, egui::Stroke::new(1.0, t.text_dim), 3.0, 2.0));
+    }
+    let cells = sheet["cells"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if cells.is_empty()
+        && let Some(trim) = rect_of(&sheet["trim"])
+    {
+        let r = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1));
+        clip.rect_stroke(r, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Middle);
+    }
+    // The cut marks as they print (in Registration: black on the paper); the Cut Marks tool shows
+    // them in the accent colour.
+    let mark = if d.str(TOOL) == "marks" { egui::Stroke::new(1.5, t.accent) } else { egui::Stroke::new(1.0, egui::Color32::BLACK) };
+    for m in sheet["marks"].as_array().into_iter().flatten() {
+        let n = |i: usize| m.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+        clip.line_segment([to_screen(n(0), n(1)), to_screen(n(2), n(3))], mark);
+    }
+    let mut clicked = (false, false);
+    for cell in cells {
+        let c = slot(ui, d, cell, &to_screen);
+        clicked = (clicked.0 || c.0, clicked.1 || c.1);
+    }
+    clicked
+}
+
+/// The art of `sheet`: each slot that prints a page, or the page's one piece without imposition.
+fn draws_of(sheet: &Value) -> Vec<Draw> {
+    let coeffs = |v: &Value| -> Option<[f64; 6]> {
+        let a = v.as_array()?;
+        let n = |i: usize| a.get(i).and_then(Value::as_f64);
+        Some([n(0)?, n(1)?, n(2)?, n(3)?, n(4)?, n(5)?])
+    };
+    match sheet["cells"].as_array().filter(|c| !c.is_empty()) {
+        Some(cells) => cells
+            .iter()
+            .filter_map(|c| Some(Draw { page: c["page"].as_u64()?, area: rect_of(&c["area"])?, transform: coeffs(&c["transform"])? }))
+            .collect(),
+        None => {
+            let page = sheet["artboard"].as_u64().map_or(0, |a| a + 1);
+            rect_of(&sheet["area"]).zip(coeffs(&sheet["transform"])).map(|(area, transform)| Draw { page, area, transform }).into_iter().collect()
+        }
+    }
+}
+
+/// The art textures `draws` need, by page: one per artboard, over every part of it a slot prints,
+/// as sharp as its largest slot shows it. Kept from frame to frame until the document, the layers
+/// or the size change; those no longer shown are let go.
+fn textures(
+    app: &mut VectorcraftApp,
+    ctx: &egui::Context,
+    draws: &[Draw],
+    layers: PrintLayers,
+    fit: f32,
+) -> HashMap<u64, (DRect, egui::TextureHandle)> {
+    let key = egui::Id::unique(ART);
+    let Some(st) = app.session.active() else {
+        ctx.data_mut(|m| m.remove::<Cache>(key));
+        return HashMap::new();
+    };
+    let (uid, revision) = (st.uid, st.revision);
+    let ppp = f64::from(ctx.pixels_per_point());
+    // Per page: the region the slots print, and the pixels per point the sharpest one needs.
+    let mut groups: BTreeMap<u64, (DRect, f64)> = BTreeMap::new();
+    for dr in draws {
+        let [a, b, c, d, ..] = dr.transform;
+        let scale = (a * d - b * c).abs().sqrt() * f64::from(fit) * ppp;
+        let g = groups.entry(dr.page).or_insert((dr.area, 0.0));
+        g.0 = g.0.union(dr.area);
+        g.1 = g.1.max(scale);
+    }
+    let old: Cache = ctx.data(|m| m.get_temp(key)).unwrap_or_default();
+    let mut new = Cache::default();
+    let mut doc: Option<vectorcraft_doc::Document> = None;
+    for (page, (region, scale)) in groups {
+        if !(region.width() > 0.0 && region.height() > 0.0 && scale.is_finite()) {
+            continue;
+        }
+        let px = ((scale * region.width().max(region.height()) / PX_STEP).ceil() * PX_STEP).clamp(PX_STEP, MAX_PX);
+        let bits = [region.x0, region.y0, region.x1, region.y1].map(f64::to_bits);
+        let stamp = egui::Id::unique((uid, revision, layers, bits, px as u32));
+        let tex = match old.0.get(&page) {
+            Some((s, _, tex)) if *s == stamp => tex.clone(),
+            _ => {
+                if doc.is_none() {
+                    doc = printed(app, layers);
+                }
+                let Some(doc) = doc.as_ref() else { continue };
+                widgets::region_texture(ctx, &mut app.canvas.renderer, ART, doc, region, px)
+            }
+        };
+        new.0.insert(page, (stamp, region, tex));
+    }
+    let shown = new.0.iter().map(|(p, (_, r, tex))| (*p, (*r, tex.clone()))).collect();
+    ctx.data_mut(|m| m.insert_temp(key, new));
+    shown
+}
+
+/// The active document as it prints for the preview: the artboards' background colours behind the
+/// art, only the layers that print.
+fn printed(app: &VectorcraftApp, layers: PrintLayers) -> Option<vectorcraft_doc::Document> {
+    let st = app.session.active()?;
+    let mut doc = st.doc.with_artboard_fills(0..st.doc.artboards.len()).unwrap_or_else(|| (*st.doc).clone());
+    vectorcraft_pdf::keep_layers(&mut doc.layers, layers);
+    Some(doc)
+}
+
+/// Slot `cell` of the sheet: a control screen readers name ("Slot 2, page 9, error: page doesn't
+/// exist"), with the Imposition tool its page number large over the art and its name in a corner,
+/// and an error border, icon and text when it asks for a page that doesn't exist → (clicked,
+/// clicked with the secondary button).
+fn slot(ui: &mut egui::Ui, d: &Dialog, cell: &Value, to_screen: &dyn Fn(f64, f64) -> egui::Pos2) -> (bool, bool) {
+    let t = Tokens::get(ui.ctx());
+    let Some(trim) = rect_of(&cell["trim"]) else { return (false, false) };
+    let rect = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1));
+    let number = cell["slot"].as_u64().unwrap_or(0);
+    let missing = cell["missing"].as_bool().unwrap_or(false);
+    let page = cell["page"].as_u64().or_else(|| missing.then(|| asked_page(d, number)));
+    let selected = d.fields.get(SELECTED).and_then(Value::as_array).is_some_and(|s| s.iter().any(|i| i.as_u64() == number.checked_sub(1)));
+    let label = slot_label(number, page, missing, selected);
+    let resp = ui.interact(rect, egui::Id::unique(("print-preview-slot", number)), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label));
+    let painter = ui.painter().with_clip_rect(rect.expand(3.0));
+    let impose = d.str(TOOL) == "impose";
+    if missing {
+        painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, t.error), egui::StrokeKind::Inside);
+        let icon = (rect.height() * 0.3).clamp(10.0, 28.0);
+        let at = rect.center() - egui::vec2(0.0, icon * 0.5);
+        super::super::print_summary::paint_alert(&painter, egui::Rect::from_center_size(at, egui::vec2(icon, icon)), t.error);
+        let font = egui::FontId::proportional((icon * 0.55).clamp(9.0, 14.0));
+        outlined(&painter, at + egui::vec2(0.0, icon * 0.6), egui::Align2::CENTER_TOP, tl!("page doesn't exist"), font, t.error);
+    } else if impose && let Some(p) = page {
+        let size = (rect.width().min(rect.height()) * 0.45).clamp(10.0, 120.0);
+        outlined(&painter, rect.center(), egui::Align2::CENTER_CENTER, &p.to_string(), theme::semibold(size), t.accent);
+    }
+    if impose || missing {
+        let name = crate::i18n::fmt(tl!("Slot {n}"), &[("n", &number.to_string())]);
+        let font = theme::semibold((rect.height() * 0.12).clamp(8.0, 12.0));
+        outlined(&painter, rect.left_top() + egui::vec2(4.0, 3.0), egui::Align2::LEFT_TOP, &name, font, t.accent);
+    }
+    if selected {
+        painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect.expand(1.0), 2.0, egui::Stroke::new(2.0, t.accent_strong), egui::StrokeKind::Outside);
+    }
+    (resp.clicked(), resp.secondary_clicked())
+}
+
+/// The page slot `number` (1-based) asks for in the settings (`imposition.pages`; 1 when it has
+/// none).
+fn asked_page(d: &Dialog, number: u64) -> u64 {
+    let i = number.saturating_sub(1) as usize;
+    get(d, "imposition.pages").get(i).and_then(Value::as_u64).unwrap_or(1)
+}
+
+/// What screen readers say for a slot: "Slot 2, page 9, error: page doesn't exist, selected".
+pub(in crate::dialogs) fn slot_label(number: u64, page: Option<u64>, missing: bool, selected: bool) -> String {
+    let mut parts = vec![crate::i18n::fmt(tl!("Slot {n}"), &[("n", &number.to_string())])];
+    match page {
+        Some(p) => parts.push(crate::i18n::fmt(tl!("page {n}"), &[("n", &p.to_string())])),
+        None => parts.push(tl!("empty").to_string()),
+    }
+    if missing {
+        parts.push(tl!("error: page doesn't exist").to_string());
+    }
+    if selected {
+        parts.push(tl!("selected").to_string());
+    }
+    parts.join(", ")
+}
+
+/// Text with a white outline, to read over any art.
+fn outlined(painter: &egui::Painter, at: egui::Pos2, align: egui::Align2, text: &str, font: egui::FontId, color: egui::Color32) {
+    let w = (font.size / 14.0).clamp(1.0, 3.0);
+    for (dx, dy) in [(-w, 0.0), (w, 0.0), (0.0, -w), (0.0, w), (-w, -w), (w, w), (-w, w), (w, -w)] {
+        painter.text(at + egui::vec2(dx, dy), align, text, font.clone(), egui::Color32::WHITE);
+    }
+    painter.text(at, align, text, font, color);
+}

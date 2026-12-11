@@ -82,3 +82,23 @@ fn too_much_art_is_a_clear_error_for_preview_and_print() {
         assert!(e.to_string().contains("would draw the art 100500 times, at most 100000"), "{cmd}: {e}");
     }
 }
+
+#[test]
+fn preview_lists_the_grid_cut_marks_on_the_page() {
+    let mut s = cards_session(1);
+    let set = |cut: bool| json!({"settings": {"media": "a4", "autoRotate": false, "imposition": {"columns": 2, "rows": 5, "cutMarks": cut}}});
+    let v = s.execute("print.preview", &set(true)).unwrap();
+    let sheet = &v["sheets"][0];
+    let marks = sheet["marks"].as_array().unwrap();
+    // Three column edges and six row edges, each marked on both sides of the grid.
+    assert_eq!(marks.len(), 3 * 2 + 6 * 2);
+    let t: Vec<f64> = sheet["trim"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    let inside = |x: f64, y: f64| x > t[0] + 0.01 && x < t[2] - 0.01 && y > t[1] + 0.01 && y < t[3] - 0.01;
+    for m in marks {
+        let m: Vec<f64> = m.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        assert!(!inside(m[0], m[1]) && !inside(m[2], m[3]), "a cut mark lies outside the grid: {m:?}");
+        assert!(m.iter().all(|x| (0.0..=842.0).contains(x)), "on the page: {m:?}");
+    }
+    let v = s.execute("print.preview", &set(false)).unwrap();
+    assert!(v["sheets"][0].get("marks").is_none(), "no cut marks asked for");
+}

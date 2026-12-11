@@ -2065,7 +2065,7 @@
 	Print Preset:	Predefinido de Impressão:
 	Print Presets	Predefinidos de Impressão
 	Print Presets…	Predefinidos de Impressão…
-	Print Preview	Visualização de Impressão
+	Print Preview	Visualizar impressão
 	Print Setup	Configuração de Impressão
 	Print Tiling	Tesselação de Impressão
 	Print Tiling Pages	Páginas de Tesselação de Impressão
@@ -6427,3 +6427,34 @@ swatch	Yellow Green	Verde-amarelado
 @msg	the document changed since it opened: undo the changes or revert it first	o documento mudou desde que foi aberto: desfaça as alterações ou reverta-o antes
 @msg	there is no text in a missing font that the file carries to turn into curves	não há texto em fonte ausente que o arquivo traga para virar curvas
 @msg	this file's layers (its editing data) weren't read: its PDF part opened instead, with the text in its missing fonts as curves	as camadas deste arquivo (os dados de edição) não foram lidas: abriu a parte PDF, com o texto das fontes ausentes em curvas
+
+# Print Preview (Visualizar impressão): the large window, its slots (casas), sheets (folhas) and summary line.
+	Imposition	Imposição
+	Cut Marks	Marcas de corte
+	Full Page	Página inteira
+	Page Width	Largura da página
+	Zoom:	Zoom:
+	Back to the Print dialog	Voltar ao diálogo Imprimir
+	Close (Esc)	Fechar (Esc)
+	Can't print these settings: see the summary	Não dá para imprimir com estes ajustes: veja o resumo
+	Previous sheet (Page Up)	Folha anterior (Page Up)
+	Next sheet (Page Down)	Próxima folha (Page Down)
+	Printer: {name}	Impressora: {name}
+	Sheet {n}	Folha {n}
+	Each sheet large, as it prints	Cada folha em tamanho grande, como sai na impressão
+	page doesn't exist	página não existe
+	Slot {n}	Casa {n}
+	page {n}	página {n}
+	empty	vazia
+	error: page doesn't exist	erro: página não existe
+	selected	selecionada
+@plural	{n} sheet {paper}|{n} sheets {paper}	{n} folha {paper}|{n} folhas {paper}
+	1 per sheet	1 por folha
+	cut marks: {answer}	marcas de corte: {answer}
+	yes	sim
+	no	não
+	{n} per sheet, one sheet for each page	{n} por folha, uma folha para cada página
+	p.{page} ×{count}	pág.{page} ×{count}
+	empty slots: {n}	casas vazias: {n}
+	pages {first}–{last} in sequence	páginas {first}–{last} em sequência
+	Print Preview is not open	A janela Visualizar impressão não está aberta

@@ -61,9 +61,28 @@ pub(super) const SECTIONS: [&str; 7] = ["General", "Marks and Bleed", "Output", 
 /// The default print settings as JSON: what a field an agent left out reads as.
 static DEFAULTS: LazyLock<Value> = LazyLock::new(|| serde_json::to_value(PrintSettings::default()).unwrap_or_default());
 
-/// The defaults of the settings a dialog of `kind` edits, when it is a Print dialog.
+/// The defaults of the settings a dialog of `kind` edits, when it is a Print dialog (or Print
+/// Preview).
 pub(super) fn defaults(kind: &str) -> Option<&'static Value> {
-    (kind == KIND || kind == PRESET_KIND).then(|| &*DEFAULTS)
+    is_print(kind).then(|| &*DEFAULTS)
+}
+
+/// Whether a dialog of `kind` edits print settings: the Print dialog, the preset editor or Print
+/// Preview.
+fn is_print(kind: &str) -> bool {
+    kind == KIND || kind == PRESET_KIND || kind == super::print_preview::KIND
+}
+
+/// The defaults of the imposition settings (off unless set, so not in [`DEFAULTS`]).
+static IMPOSITION: LazyLock<Value> = LazyLock::new(|| serde_json::to_value(vectorcraft_pdf::Imposition::default()).unwrap_or_default());
+
+/// Whether `ui.dialog.set` takes `path` on a dialog of `kind` as a print setting the dialog may not
+/// hold yet: one inside a section (`marks.trim`, `imposition.columns`), which it sets in place, or
+/// the whole `imposition` (off unless set).
+pub(super) fn takes_path(kind: &str, path: &str) -> bool {
+    let at = |v: &Value, path: &str| path.split('.').try_fold(v, |v, k| v.get(k)).is_some();
+    let inside = path.contains('.') && (at(&DEFAULTS, path) || path.strip_prefix("imposition.").is_some_and(|p| at(&IMPOSITION, p)));
+    is_print(kind) && (path == "imposition" || inside)
 }
 
 /// Set when the Print Tiling tool placed the pages (`tileOrigin`): the placement is ignored.
@@ -113,10 +132,15 @@ fn fields_of(set: &PrintSettings) -> Result<serde_json::Map<String, Value>, Stri
     }
 }
 
+/// Drop the name Save Preset… asks for (its row closes).
+pub(super) fn stop_saving_preset(d: &mut Dialog) {
+    d.fields.remove(SAVE_AS);
+}
+
 /// Load the settings of the preset `preset` names once it changed (the list, or `ui.dialog.set`).
 fn sync_preset(app: &VectorcraftApp, d: &mut Dialog) -> Result<(), String> {
     let name = d.str("preset");
-    if d.kind != KIND || name == d.str(LOADED) {
+    if (d.kind != KIND && d.kind != super::print_preview::KIND) || name == d.str(LOADED) {
         return Ok(());
     }
     d.fields.insert(LOADED.into(), json!(name));
@@ -186,8 +210,9 @@ pub(super) fn settings(d: &Dialog) -> Value {
 
 /// Print, or Done (`discard`): keep the settings with the document (one undo step when they
 /// changed), then print them; settings that can't print keep the dialog open, unchanged. While
-/// Save Preset… asks for a name, it saves the preset instead.
-fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
+/// Save Preset… asks for a name, it saves the preset instead. Print Preview's Print and Close
+/// confirm through here too.
+pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
     let mut d = d.clone();
     // Done's flag holds for this press only: the dialog may stay open.
     let done = d.fields.remove("discard").is_some_and(|v| v == true);
@@ -212,8 +237,10 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
     let r = crate::print::run(app, &json!({ "settings": settings, "printer": d.str("printer"), "toFile": d.bool("toFile") }))?;
     // A job sent to a printer makes it the one the dialog opens on next time (PDF File doesn't).
     let printer = d.str("printer");
+    // The job is sent: a preference that can't be kept must not keep the dialog open, where
+    // printing again would send it twice.
     if r["printed"] == true && !printer.is_empty() && printer != app.session.prefs.last_printer {
-        app.run("prefs.set", json!({ "key": "lastPrinter", "value": printer }))?;
+        let _ = app.run("prefs.set", json!({ "key": "lastPrinter", "value": printer }));
     }
     app.ui.dialog = None;
     Ok(r)
@@ -242,6 +269,12 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
             super::save_pdf::section_list(ui, d, &SECTIONS, section);
             ui.add_space(10.0);
             page_preview(app, ui, d, &preview);
+            // The large preview, with these fields; Close there comes back here.
+            if d.kind == KIND
+                && widgets::flat_button(ui, tl!("Print Preview…"), PREVIEW.x).on_hover_text(tl!("Each sheet large, as it prints")).clicked()
+            {
+                super::print_preview::open_from_print(d);
+            }
         });
         ui.add_space(14.0);
         ui.vertical(|ui| {
@@ -263,7 +296,7 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
 
 /// The Print Preset row ([Default], the saved presets; [Custom] once the settings differ from the
 /// preset's) with Save Preset…, and while Save Preset… asks for a name, the row taking it.
-fn preset_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
+pub(super) fn preset_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
     const CUSTOM: &str = "[Custom]";
     let name = d.str("preset");
     let current = serde_json::from_value::<PrintSettings>(settings(d)).ok();
@@ -313,6 +346,19 @@ enum Destination {
     File,
 }
 
+/// Where the job goes, as the Printer list shows it: PDF File, the default printer or a printer's
+/// name.
+pub(super) fn destination(d: &Dialog) -> String {
+    let printer = d.str("printer");
+    if d.bool("toFile") {
+        tl!(PDF_FILE).to_string()
+    } else if printer.is_empty() {
+        tl!(DEFAULT_PRINTER).to_string()
+    } else {
+        printer
+    }
+}
+
 /// The Printer row: the system's printers (or its default one), PDF File; Setup….
 fn printer_row(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let printers = d.fields.get("__printers");
@@ -336,16 +382,9 @@ fn printer_row(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
             Destination::File => tl!(PDF_FILE),
         })
         .collect();
-    let printer = d.str("printer");
-    let current = if d.bool("toFile") {
-        tl!(PDF_FILE)
-    } else if printer.is_empty() {
-        tl!(DEFAULT_PRINTER)
-    } else {
-        printer.as_str()
-    };
+    let current = destination(d);
     row_with(ui, tl!("Printer:"), TOP_LABEL_WIDTH, |ui| {
-        match widgets::dropdown_names(ui, "print-printer", current, &options, 300.0).and_then(|i| entries.get(i)) {
+        match widgets::dropdown_names(ui, "print-printer", &current, &options, 300.0).and_then(|i| entries.get(i)) {
             Some(Destination::Printer(name)) => {
                 d.fields.insert("printer".into(), json!(name));
                 d.fields.insert("toFile".into(), json!(false));
@@ -371,7 +410,7 @@ fn printer_row(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
 
 /// `print.preview` of `settings` (an error when they can't print), cached until they or the
 /// document change.
-fn preview_of(app: &mut VectorcraftApp, ctx: &egui::Context, settings: &Value) -> Arc<Result<Value, String>> {
+pub(super) fn preview_of(app: &mut VectorcraftApp, ctx: &egui::Context, settings: &Value) -> Arc<Result<Value, String>> {
     let doc = app.session.active().map_or((0, 0), |s| (s.uid, s.revision));
     let stamp = egui::Id::unique((settings.to_string(), doc));
     let key = egui::Id::unique("print-preview");
@@ -386,7 +425,7 @@ fn preview_of(app: &mut VectorcraftApp, ctx: &egui::Context, settings: &Value) -
 }
 
 /// A `[x0, y0, x1, y1]` array as a rectangle.
-fn rect_of(v: &Value) -> Option<DRect> {
+pub(super) fn rect_of(v: &Value) -> Option<DRect> {
     let n = |i: usize| v.get(i).and_then(Value::as_f64);
     Some(DRect::new(n(0)?, n(1)?, n(2)?, n(3)?))
 }
