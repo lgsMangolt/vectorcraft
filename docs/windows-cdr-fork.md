@@ -186,12 +186,14 @@ Everything on the sheet comes from `print.preview`: the window lays nothing out 
   Page Down change sheet; Ctrl+Z undoes the last change to the imposition; Ctrl+P prints;
   Escape closes. The document's shortcuts sleep while the window is open. Zoom: Full Page, Page
   Width, 10%, 25%, 50%, 100%, 200%, 400% and 800%, or the wheel.
-- **Imposition bar** (Imposition tool): Grid (columns, rows), gaps, Most That Fits
-  (`print.imposition.most`), the fill (one sheet per page, Choose per slot, in sequence), cut
-  marks and Undo. A grid that doesn't fit the paper puts a red band above the sheet (Use C × R,
+- **Imposition bar** (Imposition tool): Grid row with columns, rows, the H and V gaps (mm to a
+  hundredth: 2.4 mm shows 2.4), a Cut marks checkbox (`imposition.cutMarks`, on by default, off
+  on a 1 × 1 grid) and Most That Fits (`print.imposition.most`); Pages row with the fill (one
+  sheet per page, Choose per slot, in sequence) and Undo. A grid that doesn't fit the paper puts a red band above the sheet (Use C × R,
   Undo) and turns Print off ("Doesn't fit the sheet"); a slot that asks for a page the document
   doesn't have makes it "Print anyway (1 problem)". Undo keeps the last 100 `imposition` values
-  of the window and never reaches the document.
+  of the window (the bar's changes, the slots' pages, and a print preset that changed the
+  imposition) and never reaches the document.
 - **Choosing the page of each slot** (fill Choose per slot): click picks a slot, Shift-click the
   rectangle from the last one, Ctrl-click adds or takes one away, a drag on the sheet draws a box,
   the C1… and L1… headers pick a column or a row. A button per page of the document ("1 · name")
@@ -206,7 +208,15 @@ Everything on the sheet comes from `print.preview`: the window lays nothing out 
   (`placement.x`/`y`, `scaling: custom` with `scale.width`/`height`, `placement.origin: center`,
   `scaling: fit`). With tiling on nothing drags and the bar is off, with a hint. These edits are
   not on the window's Undo stack. `print.preview` gives each sheet the art's `placed` box, whole
-  even where it runs off the page, and `sheets[].marks` (the grid's cut marks).
+  even where it runs off the page, and `sheets[].marks`: the grid's cut marks on an imposed
+  sheet, the trim marks on a sheet without imposition (with Trim marks on), the same lines the
+  printed sheet strokes.
+- **Marks.** The sheet draws the trim marks and the grid's cut marks (in the accent colour with
+  the Cut Marks tool). Registration marks, colour bars and page information print but are not
+  drawn: while any is on, a note beside the summary line names them ("Printed, not drawn here:
+  …"). Drawing them is PRINT.3.
+- **Print presets.** Choosing a preset (the list, or `ui.dialog.set` of `preset`) loads its
+  settings whole: a preset without imposition turns a 2 × 5 grid off instead of keeping it.
 - **Remembered printer.** The Print dialog remembers the last printer used (the app preference
   `lastPrinter`, not in the document, not in the Preferences dialog) and opens on it while it is
   still among the system's printers, else on the system's default. Printing to a PDF file leaves
@@ -218,9 +228,12 @@ Everything on the sheet comes from `print.preview`: the window lays nothing out 
   wrong.
 - **Automation.** `ui.dialog.set` fills the window's fields as it fills the Print dialog's (the
   print settings, `imposition.columns`…), plus `__tool` (`select`, `impose`, `marks`, `zoom`),
-  `__zoom` (`page`, `width` or a percentage), `__sheet`, `__selected`, `__anchor`, `__lock`.
-  Close (`ui.dialog.cancel`) goes back to the Print dialog; opened from the menu it keeps the
-  settings with the document (`print.setup`). Print is `ui.dialog.confirm`.
+  `__zoom` (`page`, `width` or a percentage), `__sheet`, `__selected`, `__anchor`, `__lock`
+  (`__from`, `__notice` and `__undo` are the window's own state). Close (`ui.dialog.cancel`)
+  goes back to the Print dialog; opened from the menu it keeps the settings with the document
+  (`print.setup`) only when they changed, so looking leaves a document unchanged (no Undo step,
+  not dirty). When the settings can't print the window stays open and `ui.dialog.cancel` returns
+  the error instead of ok. Print is `ui.dialog.confirm`.
 - Known: the Print dialog's own thumbnail still shows only slot 1 of an imposed sheet (its
   Summary says so); making it draw every slot with the Print Preview's sheet is PRINT.3.
 

@@ -1342,7 +1342,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
         "ui.printPreview",
         "Print Preview…",
         "",
-        "{} open Print Preview (dialog kind printPreview), a large window showing each sheet as it prints, with the print settings saved with the document and the printer used last; its fields are the Print dialog's (ui.dialog.set takes imposition.columns and the like) plus __tool, __zoom, __sheet; ui.dialog.confirm prints, ui.dialog.cancel (Close) keeps the settings with the document",
+        "{} open Print Preview (dialog kind printPreview), a large window showing each sheet as it prints, with the print settings saved with the document and the printer used last; its fields are the Print dialog's (ui.dialog.set takes imposition.columns, imposition.cutMarks and the like; preset loads that preset's settings whole, an imposition it lacks goes, and Ctrl+Z brings the imposition back) plus its own: __tool (select|impose|marks|zoom), __zoom (page|width or a percentage, 10–800), __sheet (0-based sheet shown), __selected (0-based slots picked, fill custom), __anchor (the slot a Shift-click measures from), __lock (Width and Height keep their proportion, on unless false); __from (print|menu), __notice and __undo (earlier imposition values) are the window's state; ui.dialog.confirm prints, ui.dialog.cancel (Close) keeps the settings with the document when they changed (opened from the Print dialog it goes back to it) and fails with the reason, leaving the window open, when they can't print",
     ),
     (
         "print.printers",
