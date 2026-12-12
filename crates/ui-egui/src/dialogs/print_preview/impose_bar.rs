@@ -15,7 +15,7 @@
 //! The window computes nothing of this: how much fits comes from `print.imposition.most`, how many
 //! sheets and empty slots from `print.preview`. Every change goes through [`edit`], which keeps the
 //! imposition it replaces on the Undo stack (`__undo`): a change that alters nothing that prints
-//! (a gap typed on a 1 × 1 grid, which stays off) keeps nothing, and a number scrubbed by dragging
+//! (nothing the bar lets you do: the gaps are off on a 1 × 1 grid) keeps nothing, and a number scrubbed by dragging
 //! its label is one entry however many steps the drag passes.
 
 use serde_json::{Value, json};
@@ -128,7 +128,8 @@ pub(super) fn edit(ctx: &egui::Context, d: &mut Dialog, f: impl FnOnce(&mut Impo
     if now == was || !(was.active() || now.active()) {
         return false;
     }
-    let scrubbing = matches!(crate::scrub::phase(ctx), crate::scrub::Phase::Dragging | crate::scrub::Phase::Released);
+    let scrubbing =
+        matches!(crate::scrub::phase(ctx), crate::scrub::Phase::Dragging | crate::scrub::Phase::Released | crate::scrub::Phase::Cancelled);
     let kept = scrubbing && ctx.data(|m| m.get_temp::<bool>(drag_key())).unwrap_or(false);
     if !kept {
         push_undo(d);
@@ -153,9 +154,11 @@ fn settle_scrub(ctx: &egui::Context, d: &mut Dialog) {
         return;
     }
     ctx.data_mut(|m| m.remove::<bool>(drag_key()));
-    let now = d.fields.get("imposition").cloned().unwrap_or(Value::Null);
+    // The same imposition however it was written (a restored value keeps the keys it was given).
+    let parsed = |v: &Value| serde_json::from_value::<Imposition>(v.clone()).unwrap_or_default();
+    let now = parsed(&d.fields.get("imposition").cloned().unwrap_or(Value::Null));
     if let Some(stack) = d.fields.get_mut(UNDO).and_then(Value::as_array_mut)
-        && stack.last().is_some_and(|before| *before == now)
+        && stack.last().is_some_and(|before| parsed(before) == now)
     {
         stack.pop();
     }
@@ -247,23 +250,26 @@ fn grid_row(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
             }
             ui.add_space(6.0);
         }
-        for (label, id, pt, set) in [
-            (tl!("H gap:"), "gapX", now.gap_x, (|i: &mut Imposition, v: f64| i.gap_x = v) as fn(&mut Imposition, f64)),
-            (tl!("V gap:"), "gapY", now.gap_y, |i, v| i.gap_y = v),
-        ] {
-            widgets::field_label(ui, label);
-            let shown = Unit::Millimeters.from_pt(pt).round();
-            let max = Unit::Millimeters.from_pt(MAX_GAP).round();
-            if let Some(mm) = widgets::range_field(ui, ("print-preview-grid", id), shown, 0.0..=max, "", 0, 52.0)
-                && mm.is_finite()
-                && mm != shown
-            {
-                // Whole millimetres, kept in points, never past what the engine takes.
-                edit(ui.ctx(), d, |i| set(i, Unit::Millimeters.to_pt(mm.round()).clamp(0.0, MAX_GAP)));
+        // Off with a 1 × 1 grid (no imposition to put a gap in), as the fill buttons are.
+        ui.add_enabled_ui(now.active(), |ui| {
+            for (label, id, pt, set) in [
+                (tl!("H gap:"), "gapX", now.gap_x, (|i: &mut Imposition, v: f64| i.gap_x = v) as fn(&mut Imposition, f64)),
+                (tl!("V gap:"), "gapY", now.gap_y, |i, v| i.gap_y = v),
+            ] {
+                widgets::field_label(ui, label);
+                let shown = Unit::Millimeters.from_pt(pt).round();
+                let max = Unit::Millimeters.from_pt(MAX_GAP).round();
+                if let Some(mm) = widgets::range_field(ui, ("print-preview-grid", id), shown, 0.0..=max, "", 0, 52.0)
+                    && mm.is_finite()
+                    && mm != shown
+                {
+                    // Whole millimetres, kept in points, never past what the engine takes.
+                    edit(ui.ctx(), d, |i| set(i, Unit::Millimeters.to_pt(mm.round()).clamp(0.0, MAX_GAP)));
+                }
+                ui.label(egui::RichText::new("mm").color(Tokens::get(ui.ctx()).text_dim));
+                ui.add_space(6.0);
             }
-            ui.label(egui::RichText::new("mm").color(Tokens::get(ui.ctx()).text_dim));
-            ui.add_space(6.0);
-        }
+        });
         let text = match most {
             Some((c, r)) => i18n::fmt(tl!("Most that fits ({columns} × {rows})"), &[("columns", &c.to_string()), ("rows", &r.to_string())]),
             None => tl!("Most that fits").to_string(),

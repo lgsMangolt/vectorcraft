@@ -864,17 +864,19 @@ fn everything_works_from_the_keyboard() {
 }
 
 #[test]
-fn a_gap_on_a_one_by_one_grid_keeps_nothing_for_undo() {
+fn the_gaps_wait_for_a_grid_instead_of_taking_a_value_that_is_lost() {
     let (mut app, _) = app(3);
     app.run("ui.printPreview", json!({})).unwrap();
     dialog_set(&mut app, "__tool", json!("impose"));
     let mut h = harness(app);
-    type_into(&mut h, "H gap:", "5");
-    assert_eq!(undo_len(&h), 0, "the grid stays off: there is nothing to restore");
-    assert_eq!(imposition(&h), Value::Null);
-    // Turning it on and off again does keep an entry each.
+    // With a 1 × 1 grid the gaps are off, as the fill buttons are: nothing to type a value into.
+    for gap in ["H gap:", "V gap:"] {
+        assert!(field_of(&h, gap).accesskit_node().is_disabled(), "{gap} is off on a 1 × 1 grid");
+    }
+    assert_eq!((undo_len(&h), imposition(&h)), (0, Value::Null));
+    // A grid turns them on, and a gap then keeps an entry for Undo.
     type_into(&mut h, "Columns:", "2");
-    assert_eq!(undo_len(&h), 1);
+    assert!(!field_of(&h, "H gap:").accesskit_node().is_disabled());
     type_into(&mut h, "H gap:", "5");
     assert_eq!(undo_len(&h), 2);
     h.get_by_label("Undo").click();
@@ -905,5 +907,57 @@ fn scrubbing_a_number_is_one_undo_entry() {
     h.get_all_by_label("Undo").next().unwrap().click();
     h.run_steps(3);
     assert_eq!(imposition(&h)["rows"], 2, "one Undo takes the whole drag back");
+    assert_eq!(undo_len(&h), 0);
+}
+
+#[test]
+fn escape_during_a_scrub_takes_it_back_without_a_wrong_undo_entry() {
+    let (mut h, _) = pick_harness(3, json!({"columns": 2, "rows": 2}));
+    let at = h.get_by_role_and_label(egui::accesskit::Role::Label, "Rows:").rect().center();
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    for k in 1..=6 {
+        h.hover_at(at + egui::vec2(8.0 * k as f32, 0.0));
+        h.run_steps(1);
+    }
+    assert!(imposition(&h)["rows"].as_u64().unwrap() > 2, "the drag stepped it");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.drop_at(at + egui::vec2(48.0, 0.0));
+    h.run_steps(3);
+    assert_eq!(imposition(&h)["rows"], 2, "Escape put the value back");
+    assert_eq!(undo_len(&h), 0, "and Ctrl+Z has nothing of the cancelled drag to bring back");
+    assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND), "the Escape ended the scrub, it didn't close the window");
+}
+
+#[test]
+fn chords_with_shift_are_not_the_plain_ones() {
+    let (mut h, jobs) = pick_harness(3, json!({"columns": 2, "rows": 2, "fill": "custom"}));
+    slot_node(&h, 2).click();
+    h.run_steps(2);
+    h.key_press(egui::Key::Num3);
+    h.run_steps(2);
+    let (before, undo_before) = (imposition(&h), undo_len(&h));
+    assert_eq!(undo_before, 1);
+    let shift = egui::Modifiers::SHIFT;
+    let ctrl_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    // Ctrl+Shift+Z is Redo: it leaves the stack and the imposition alone.
+    h.key_press_modifiers(ctrl_shift, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!((imposition(&h), undo_len(&h)), (before.clone(), undo_before));
+    // Shift+2 isn't "2"; Ctrl+Shift+A isn't Select All; Ctrl+Shift+P doesn't print.
+    h.key_press_modifiers(shift, egui::Key::Num2);
+    h.run_steps(2);
+    h.key_press_modifiers(ctrl_shift, egui::Key::A);
+    h.run_steps(2);
+    h.key_press_modifiers(ctrl_shift, egui::Key::P);
+    h.run_steps(3);
+    assert_eq!((imposition(&h), picked(&h)), (before, json!([1])));
+    assert!(jobs.borrow().is_empty() && h.state().ui.dialog.is_some());
+    // The plain Ctrl+Z still undoes.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
     assert_eq!(undo_len(&h), 0);
 }

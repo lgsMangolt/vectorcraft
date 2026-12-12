@@ -243,7 +243,7 @@ pub(super) fn keys(ctx: &egui::Context, app: &mut VectorcraftApp, d: &mut Dialog
     if n == 0 {
         return;
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+    if super::plain(ctx, egui::Modifiers::COMMAND, egui::Key::A) {
         select_all(d);
     }
     let focused = focused_slot(ctx, d);
@@ -282,7 +282,7 @@ pub(super) fn keys(ctx: &egui::Context, app: &mut VectorcraftApp, d: &mut Dialog
     }
     let pages = app.session.active().map_or(0, |s| s.doc.artboards.len());
     for (key, page) in DIGITS {
-        if !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+        if !super::plain(ctx, egui::Modifiers::NONE, key) {
             continue;
         }
         let slots = targets(d, focused);

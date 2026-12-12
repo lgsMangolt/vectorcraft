@@ -292,11 +292,21 @@ fn keys(ctx: &egui::Context, app: &mut VectorcraftApp, d: &mut Dialog, sheets: u
             d.fields.insert(TOOL.into(), json!(tool));
         }
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+    // Ctrl+Shift+Z is Redo, which there is none of: it must not undo.
+    if plain(ctx, egui::Modifiers::COMMAND, egui::Key::Z) {
         undo(d);
     }
     slots::keys(ctx, app, d);
-    ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P))
+    plain(ctx, egui::Modifiers::COMMAND, egui::Key::P)
+}
+
+/// Whether `mods` + `key` was pressed without Shift. egui matches a chord whatever Shift says, so
+/// the chord with Shift is taken first and ignored (Ctrl+Shift+Z is Redo, not Undo).
+pub(super) fn plain(ctx: &egui::Context, mods: egui::Modifiers, key: egui::Key) -> bool {
+    ctx.input_mut(|i| {
+        i.consume_key(mods | egui::Modifiers::SHIFT, key);
+        i.consume_key(mods, key)
+    })
 }
 
 /// The ring a control the keyboard is on gets.
