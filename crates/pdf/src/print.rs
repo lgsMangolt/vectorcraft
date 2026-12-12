@@ -118,8 +118,9 @@ pub struct PageSummary {
     /// With imposition, the grid's slots across then down.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<CellSummary>,
-    /// With imposition and its cut marks, the grid's cut marks on the page: one `[x0, y0, x1, y1]`
-    /// line each.
+    /// The cut lines' marks on the page, one `[x0, y0, x1, y1]` line each, as the sheet prints them:
+    /// with imposition and its cut marks, the grid's cut marks; without imposition and with trim
+    /// marks, the trim marks around the artboard. Other printer's marks aren't listed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<[f64; 4]>,
 }
@@ -342,8 +343,7 @@ impl<'a> Job<'a> {
 pub fn preview(doc: &Document, set: &PrintSettings) -> Result<PrintPreview, PdfError> {
     let job = Job::new(doc, set, false)?;
     let custom = set.imposed().is_some_and(|i| i.fill == ImpositionFill::Custom);
-    // As the printed sheet draws them: an imposed sheet has no trim marks of its own.
-    let printer_marks = PrinterMarks { trim: false, ..set.marks.printer_marks() };
+    let printer_marks = set.marks.printer_marks();
     let cut_marks = set.imposed().is_some_and(|i| i.cut_marks);
     let sheets = job
         .sheets
@@ -380,17 +380,13 @@ pub fn preview(doc: &Document, set: &PrintSettings) -> Result<PrintPreview, PdfE
                         }
                     })
                     .collect(),
-                marks: if cut_marks {
-                    grid_cuts(&printer_marks, l)
-                        .into_iter()
-                        .map(|(a, b)| {
-                            let (a, b) = (l.view * a, l.view * b);
-                            [a.x, a.y, b.x, b.y]
-                        })
-                        .collect()
-                } else {
-                    vec![]
-                },
+                marks: cut_mark_lines(&printer_marks, cut_marks, l)
+                    .into_iter()
+                    .map(|(a, b)| {
+                        let (a, b) = (l.view * a, l.view * b);
+                        [a.x, a.y, b.x, b.y]
+                    })
+                    .collect(),
             })
         })
         .collect();
@@ -643,6 +639,48 @@ fn marks_art(
     }
     let boxes = PageBoxes::new(l.trim, l.bleed, &marks);
     crate::marks::art(doc, &marks, &boxes, l.bleed, &info, &cuts)
+}
+
+/// The lines of page `l` that mark where to cut (drawing space), as [`marks_art`] draws them: an
+/// imposed sheet's grid cut marks (with `cut_marks`), else the trim marks around the artboard (with
+/// `marks.trim`, laid out by [`PrinterMarks::layout`] as the printed marks are). On a tile, only
+/// what of them the tile shows: the printed marks are clipped to it.
+fn cut_mark_lines(marks: &PrinterMarks, cut_marks: bool, l: &Layout) -> Vec<(kurbo::Point, kurbo::Point)> {
+    let lines = if !l.cells.is_empty() {
+        if cut_marks { grid_cuts(&PrinterMarks { trim: false, ..*marks }, l) } else { vec![] }
+    } else if marks.trim {
+        // The trim marks alone: the other marks' lines (the targets' cross hairs) aren't cut marks.
+        let trim_only = PrinterMarks { registration: false, color_bars: false, page_info: false, ..*marks };
+        let boxes = PageBoxes::new(l.trim, l.bleed, &trim_only);
+        trim_only.layout(boxes.trim, l.bleed, &[]).lines
+    } else {
+        vec![]
+    };
+    match l.window {
+        Some(w) => lines.into_iter().filter_map(|(a, b)| clip_line(a, b, w)).collect(),
+        None => lines,
+    }
+}
+
+/// The part of the line from `a` to `b` inside `r` (Liang–Barsky), `None` when none of it is.
+fn clip_line(a: kurbo::Point, b: kurbo::Point, r: Rect) -> Option<(kurbo::Point, kurbo::Point)> {
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [(-d.x, a.x - r.x0), (d.x, r.x1 - a.x), (-d.y, a.y - r.y0), (d.y, r.y1 - a.y)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    (t0 < t1).then(|| (a + d * t0, a + d * t1))
 }
 
 /// The cut marks of imposed sheet `l` (drawing space; none without slots).

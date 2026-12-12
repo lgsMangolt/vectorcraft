@@ -426,6 +426,48 @@ fn trim_marks_surround_the_artboard_on_the_paper() {
     assert_eq!((bleed.width().round(), bleed.height().round()), (200.0, 100.0));
 }
 
+/// A sheet without imposition lists the trim marks it prints (as the writer draws them, on the
+/// page), so Print Preview can draw them; without trim marks it lists none, whatever other marks
+/// are on.
+#[test]
+fn preview_lists_the_trim_marks_of_a_sheet_without_imposition() {
+    let d = doc(200.0, 100.0, &[(Rect::new(0.0, 0.0, 200.0, 100.0), rgb(1.0, 0.0, 0.0))]);
+    let pv = preview(&d, &settings(json!({"marks": {"trim": true}, "autoRotate": false}))).unwrap();
+    let s = &pv.sheets[0];
+    let trim = Rect::new(s.trim[0], s.trim[1], s.trim[2], s.trim[3]);
+    assert_eq!((trim.x0.round(), trim.y0.round(), trim.x1.round(), trim.y1.round()), (206.0, 346.0, 406.0, 446.0));
+    assert_eq!(s.marks.len(), 8, "a mark each way at each corner: {:?}", s.marks);
+    // Each lies outside the artboard, in the band 6 pt off it and 18 pt deep.
+    let band = trim.inflate(6.0 + 18.0 + 1e-6, 6.0 + 18.0 + 1e-6);
+    for m in &s.marks {
+        let (a, b) = (kurbo::Point::new(m[0], m[1]), kurbo::Point::new(m[2], m[3]));
+        assert!(band.contains(a) && band.contains(b) && !trim.inflate(-1e-6, -1e-6).contains(a) && !trim.inflate(-1e-6, -1e-6).contains(b), "{m:?}");
+    }
+    // The same lines the printed sheet strokes in Registration.
+    let plan = plan(&d, &PrintOptions { settings: settings(json!({"marks": {"trim": true}, "autoRotate": false})), ..Default::default() }).unwrap();
+    let sheet = &plan.sheets[0];
+    let mut drawn = vec![];
+    sheet.marks.as_ref().unwrap().walk(&mut |n| {
+        if let Some(b) = n.path_data().and_then(|p| p.bounds()) {
+            drawn.push(sheet.view.transform_rect_bbox(b));
+        }
+    });
+    for m in &s.marks {
+        let r = Rect::new(m[0].min(m[2]), m[1].min(m[3]), m[0].max(m[2]), m[1].max(m[3]));
+        assert!(
+            drawn
+                .iter()
+                .any(|d| (d.x0 - r.x0).abs() < 1e-6 && (d.y0 - r.y0).abs() < 1e-6 && (d.x1 - r.x1).abs() < 1e-6 && (d.y1 - r.y1).abs() < 1e-6),
+            "{r:?} in {drawn:?}"
+        );
+    }
+    // No trim marks, none listed, though other marks print.
+    let pv = preview(&d, &settings(json!({"marks": {"trim": false, "registration": true, "colorBars": true, "pageInfo": true}}))).unwrap();
+    assert!(pv.sheets[0].marks.is_empty(), "{:?}", pv.sheets[0].marks);
+    let pv = preview(&d, &settings(json!({}))).unwrap();
+    assert!(pv.sheets[0].marks.is_empty());
+}
+
 #[test]
 fn turns_mirror_and_negative() {
     let d = doc(100.0, 100.0, &[(Rect::new(0.0, 0.0, 50.0, 100.0), rgb(1.0, 0.0, 0.0))]);
