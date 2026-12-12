@@ -961,3 +961,296 @@ fn chords_with_shift_are_not_the_plain_ones() {
     h.run_steps(3);
     assert_eq!(undo_len(&h), 0);
 }
+
+// ---------- moving and resizing the art without imposition ----------
+
+/// The window with the Selection tool (no imposition), drawn with the app's shortcuts running.
+fn place_harness(n: u32) -> Harness {
+    let (mut app, _) = app(n);
+    app.run("ui.printPreview", json!({})).unwrap();
+    assert_eq!(dialog(&mut app).str("__tool"), "select");
+    app_harness(app)
+}
+
+/// The first sheet's art as `print.preview` puts it: `[x0, y0, x1, y1]` in points on the page.
+fn art_box(h: &mut Harness) -> [f64; 4] {
+    let trim = preview_of(h)["sheets"][0]["trim"].clone();
+    std::array::from_fn(|i| trim[i].as_f64().unwrap())
+}
+
+/// Screen points per page point of the sheet drawn.
+fn fit_of(h: &mut Harness) -> f32 {
+    sheet_page(h).width() / preview_of(h)["sheets"][0]["width"].as_f64().unwrap() as f32
+}
+
+/// Where a page point is on the screen.
+fn on_screen(h: &mut Harness, x: f64, y: f64) -> egui::Pos2 {
+    sheet_page(h).min + egui::vec2(x as f32, y as f32) * fit_of(h)
+}
+
+fn field_f64(h: &Harness, path: &str) -> f64 {
+    let d = h.state().ui.dialog.as_ref().unwrap();
+    super::save_pdf::get(d, path).as_f64().unwrap_or_else(|| panic!("{path} is not a number: {:?}", super::save_pdf::get(d, path)))
+}
+
+fn field_str(h: &Harness, path: &str) -> String {
+    super::save_pdf::get(h.state().ui.dialog.as_ref().unwrap(), path).as_str().unwrap_or_default().to_string()
+}
+
+/// Drag with the primary button from `from` to `to` in a few steps, with Shift held when asked.
+fn drag_between(h: &mut Harness, from: egui::Pos2, to: egui::Pos2, shift: bool) {
+    if shift {
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    }
+    h.hover_at(from);
+    h.run_steps(1);
+    h.drag_at(from);
+    h.run_steps(1);
+    for step in [0.25, 0.5, 0.75, 1.0] {
+        h.hover_at(from.lerp(to, step));
+        h.run_steps(1);
+    }
+    h.drop_at(to);
+    h.run_steps(2);
+    if shift {
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        h.run_steps(1);
+    }
+}
+
+/// The engine takes the settings the window holds.
+fn engine_takes_them(h: &mut Harness) {
+    let settings = super::print::settings(dialog(h.state_mut()));
+    let checked = h.state_mut().session.execute("print.setup", &json!({ "settings": settings }));
+    assert!(checked.is_ok(), "{checked:?}");
+}
+
+fn near(a: f64, b: f64, what: &str) {
+    assert!((a - b).abs() < 0.05, "{what}: {a} is not {b}");
+}
+
+#[test]
+fn dragging_the_art_moves_x_and_y() {
+    let mut h = place_harness(3);
+    // Keeping the settings (print.setup) is the only thing that touches the document: its art doesn't move.
+    let art_of_document = |h: &Harness| serde_json::to_string(&h.state().session.active().unwrap().doc.layers).unwrap();
+    let document = art_of_document(&h);
+    let before = art_box(&mut h);
+    let fit = f64::from(fit_of(&mut h));
+    let centre = on_screen(&mut h, (before[0] + before[2]) / 2.0, (before[1] + before[3]) / 2.0);
+    drag_between(&mut h, centre, centre + egui::vec2(40.0, 25.0), false);
+    let after = art_box(&mut h);
+    near(after[0] - before[0], 40.0 / fit, "moved right");
+    near(after[1] - before[1], 25.0 / fit, "moved down");
+    near(after[2] - after[0], before[2] - before[0], "the width stays");
+    near(after[3] - after[1], before[3] - before[1], "the height stays");
+    // The Print dialog's own fields, with the origin at the top left now that it was moved by hand.
+    assert_eq!(field_str(&h, "placement.origin"), "topLeft");
+    assert_eq!(field_str(&h, "scaling"), "none", "moving doesn't change the size");
+    let (x, y) = (field_f64(&h, "placement.x"), field_f64(&h, "placement.y"));
+    assert!(x.is_finite() && y.is_finite());
+    engine_takes_them(&mut h);
+    // A drag far past the sheet stops where the engine still takes the settings.
+    let centre = on_screen(&mut h, (after[0] + after[2]) / 2.0, (after[1] + after[3]) / 2.0);
+    drag_between(&mut h, centre, centre + egui::vec2(2.0e6, -2.0e6), false);
+    assert_eq!((field_f64(&h, "placement.x"), field_f64(&h, "placement.y")), (14_400.0, -14_400.0));
+    engine_takes_them(&mut h);
+    assert!(preview_of(&mut h)["sheets"].as_array().is_some_and(|s| !s.is_empty()), "the sheet is still laid out");
+    assert_eq!(art_of_document(&h), document, "the document's art is untouched");
+    h.check_accessibility();
+}
+
+#[test]
+fn a_corner_handle_keeps_the_proportion_and_shift_frees_it() {
+    let mut h = place_harness(3);
+    let before = art_box(&mut h);
+    let ratio = (before[2] - before[0]) / (before[3] - before[1]);
+    let corner = on_screen(&mut h, before[2], before[3]);
+    drag_between(&mut h, corner, corner + egui::vec2(40.0, 4.0), false);
+    let after = art_box(&mut h);
+    assert_eq!(field_str(&h, "scaling"), "custom");
+    let (sw, sh) = (field_f64(&h, "scale.width"), field_f64(&h, "scale.height"));
+    near(sw, sh, "both scales are the same");
+    assert!(sw > 100.0, "bigger: {sw}");
+    near((after[2] - after[0]) / (after[3] - after[1]), ratio, "the proportion");
+    near(after[0], before[0], "the opposite corner stays: x");
+    near(after[1], before[1], "the opposite corner stays: y");
+    // With Shift it is free.
+    let corner = on_screen(&mut h, after[2], after[3]);
+    drag_between(&mut h, corner, corner + egui::vec2(40.0, 0.0), true);
+    let free = art_box(&mut h);
+    assert!(
+        (field_f64(&h, "scale.width") - field_f64(&h, "scale.height")).abs() > 1.0,
+        "free: {} × {}",
+        field_f64(&h, "scale.width"),
+        field_f64(&h, "scale.height")
+    );
+    near(free[3] - free[1], after[3] - after[1], "free: the height stays");
+    assert!(free[2] - free[0] > after[2] - after[0] + 1.0);
+    // A side handle changes the width only.
+    let (w0, h0) = (field_f64(&h, "scale.width"), field_f64(&h, "scale.height"));
+    let side = on_screen(&mut h, free[2], (free[1] + free[3]) / 2.0);
+    drag_between(&mut h, side, side + egui::vec2(20.0, 30.0), false);
+    assert!(field_f64(&h, "scale.width") > w0 + 1.0);
+    near(field_f64(&h, "scale.height"), h0, "a side handle leaves the other measure");
+    // The top left handle keeps the bottom right corner where it is.
+    let now = art_box(&mut h);
+    let top_left = on_screen(&mut h, now[0], now[1]);
+    drag_between(&mut h, top_left, top_left + egui::vec2(-15.0, -10.0), false);
+    let grown = art_box(&mut h);
+    near(grown[2], now[2], "bottom right stays: x");
+    near(grown[3], now[3], "bottom right stays: y");
+    assert!(grown[2] - grown[0] > now[2] - now[0]);
+    // Dragged past the opposite corner the art shrinks to the least, never turns inside out.
+    let corner = on_screen(&mut h, grown[2], grown[3]);
+    drag_between(&mut h, corner, corner - egui::vec2(5000.0, 5000.0), false);
+    assert!(field_f64(&h, "scale.width") >= 1.0 && field_f64(&h, "scale.height") >= 1.0);
+    engine_takes_them(&mut h);
+    h.check_accessibility();
+}
+
+#[test]
+fn the_property_bar_edits_the_same_fields() {
+    let mut h = place_harness(3);
+    let mm = |v: f64| v * 72.0 / 25.4;
+    type_into(&mut h, "X:", "20");
+    type_into(&mut h, "Y:", "30");
+    let art = art_box(&mut h);
+    near(art[0], mm(20.0), "X in millimetres");
+    near(art[1], mm(30.0), "Y in millimetres");
+    assert_eq!(field_str(&h, "placement.origin"), "topLeft");
+    // Width with the lock on: the height follows.
+    let (w, ht) = (art[2] - art[0], art[3] - art[1]);
+    type_into(&mut h, "Width:", "60");
+    let art = art_box(&mut h);
+    near(art[2] - art[0], mm(60.0), "width");
+    near((art[3] - art[1]) / (art[2] - art[0]), ht / w, "the proportion is kept");
+    near(art[0], mm(20.0), "the corner stays: x");
+    near(art[1], mm(30.0), "the corner stays: y");
+    assert_eq!(field_str(&h, "scaling"), "custom");
+    near(field_f64(&h, "scale.width"), field_f64(&h, "scale.height"), "one scale");
+    // The lock off: the height alone.
+    let width = art[2] - art[0];
+    h.get_by_label("Keep proportions").click();
+    h.run_steps(2);
+    assert_eq!(h.state().ui.dialog.as_ref().unwrap().fields["__lock"], false);
+    type_into(&mut h, "Height:", "10");
+    let art = art_box(&mut h);
+    near(art[3] - art[1], mm(10.0), "height");
+    near(art[2] - art[0], width, "the width stays");
+    assert!((field_f64(&h, "scale.width") - field_f64(&h, "scale.height")).abs() > 1.0);
+    // Scale in percent, for both.
+    type_into(&mut h, "Scale:", "50");
+    assert_eq!((field_f64(&h, "scale.width"), field_f64(&h, "scale.height")), (50.0, 50.0));
+    // Nonsense stays within what the engine takes.
+    for (label, text) in [("Width:", "-5"), ("Height:", "0"), ("Scale:", "99999"), ("X:", "abc"), ("Y:", "1e9")] {
+        type_into(&mut h, label, text);
+        engine_takes_them(&mut h);
+        assert!(preview_of(&mut h)["sheets"][0]["trim"].is_array(), "{label} {text}");
+    }
+    // Position: fit, centre, as in the document.
+    h.get_by_label("Position").click();
+    h.run_steps(2);
+    h.get_by_label("Fit to page").click();
+    h.run_steps(3);
+    assert_eq!((field_str(&h, "scaling"), field_str(&h, "placement.origin")), ("fit".into(), "center".into()));
+    h.get_by_label("Position").click();
+    h.run_steps(2);
+    h.get_by_label("Center on page").click();
+    h.run_steps(3);
+    assert_eq!((field_str(&h, "placement.origin"), field_f64(&h, "placement.x"), field_f64(&h, "placement.y")), ("center".into(), 0.0, 0.0));
+    h.get_by_label("Position").click();
+    h.run_steps(2);
+    h.get_by_label("As in the document").click();
+    h.run_steps(3);
+    assert_eq!((field_str(&h, "scaling"), field_f64(&h, "scale.width")), ("none".into(), 100.0));
+    engine_takes_them(&mut h);
+    h.check_accessibility();
+    // The spec's names in pt-BR.
+    for (en, pt_br) in [
+        ("Width:", "Largura:"),
+        ("Height:", "Altura:"),
+        ("Scale:", "Escala:"),
+        ("Position", "Posição"),
+        ("Keep proportions", "Manter a proporção"),
+        ("As in the document", "Como no documento"),
+        ("Center on page", "Centralizar na página"),
+        ("Fit to page", "Ajustar à página"),
+    ] {
+        assert_eq!(crate::i18n::tr(pt(), en), pt_br);
+    }
+}
+
+#[test]
+fn tiling_disables_dragging_with_a_hint() {
+    let mut h = place_harness(3);
+    dialog_set(h.state_mut(), "scaling", json!("tileFull"));
+    h.run_steps(3);
+    let hint = h.get_by_label_contains("Tiling places the pages");
+    let _ = hint;
+    for label in ["X:", "Y:", "Width:", "Height:", "Scale:"] {
+        assert!(field_of(&h, label).accesskit_node().is_disabled(), "{label} is off");
+    }
+    assert!(h.query_by_label("Resize from the bottom right corner").is_none(), "no handles while tiling");
+    let fields = |h: &Harness| {
+        let d = h.state().ui.dialog.as_ref().unwrap();
+        ["placement.origin", "placement.x", "placement.y", "scaling", "scale.width", "scale.height"].map(|p| super::save_pdf::get(d, p).clone())
+    };
+    let before = fields(&h);
+    let page = sheet_page(&h);
+    drag_between(&mut h, page.center(), page.center() + egui::vec2(60.0, 40.0), false);
+    assert_eq!(fields(&h), before, "nothing was dragged");
+    // Turning tiling off brings the bar and the handles back.
+    dialog_set(h.state_mut(), "scaling", json!("none"));
+    h.run_steps(3);
+    assert!(!field_of(&h, "X:").accesskit_node().is_disabled());
+    assert!(h.query_by_label("Resize from the bottom right corner").is_some());
+    assert!(h.query_by_label_contains("Tiling places the pages").is_none());
+}
+
+#[test]
+fn close_returns_these_values_to_the_print_dialog() {
+    let (mut app, _) = app(3);
+    app.run("file.print", json!({})).unwrap();
+    super::print_preview::open_from_print(dialog(&mut app));
+    let mut h = app_harness(app);
+    type_into(&mut h, "X:", "25");
+    type_into(&mut h, "Width:", "50");
+    let art = art_box(&mut h);
+    let (x, y) = (field_f64(&h, "placement.x"), field_f64(&h, "placement.y"));
+    let scale = field_f64(&h, "scale.width");
+    super::cancel(h.state_mut());
+    h.run_steps(2);
+    assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(super::print::KIND), "back to the Print dialog");
+    let d = h.state().ui.dialog.as_ref().unwrap();
+    assert_eq!(d.fields["placement"]["origin"], "topLeft");
+    assert_eq!((d.fields["placement"]["x"].as_f64(), d.fields["placement"]["y"].as_f64()), (Some(x), Some(y)));
+    assert_eq!((d.fields["scaling"].clone(), d.fields["scale"]["width"].as_f64()), (json!("custom"), Some(scale)));
+    assert!(!d.fields.contains_key("__lock"), "the window's own fields stay behind");
+    // The Print dialog lays the same art out where the window did.
+    near(art_box(&mut h)[0], 25.0 * 72.0 / 25.4, "the same place");
+    assert!(art[2] > art[0]);
+}
+
+#[test]
+fn the_art_and_its_handles_work_from_the_keyboard() {
+    let mut h = place_harness(3);
+    let before = art_box(&mut h);
+    h.get_by_label("Move the art").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    near(art_box(&mut h)[0] - before[0], 72.0 / 25.4, "one millimetre right");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowDown);
+    h.run_steps(3);
+    near(art_box(&mut h)[1] - before[1], 10.0 * 72.0 / 25.4, "ten millimetres down");
+    let moved = art_box(&mut h);
+    h.get_by_label("Resize from the bottom right corner").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    let grown = art_box(&mut h);
+    assert!(grown[2] - grown[0] > moved[2] - moved[0], "the corner grew the art");
+    near(grown[0], moved[0], "from its opposite corner");
+    h.check_accessibility();
+}

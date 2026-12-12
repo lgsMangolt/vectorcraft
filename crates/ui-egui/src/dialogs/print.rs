@@ -86,7 +86,7 @@ pub(super) fn takes_path(kind: &str, path: &str) -> bool {
 }
 
 /// Set when the Print Tiling tool placed the pages (`tileOrigin`): the placement is ignored.
-const PLACED: &str = "tileOrigin.placed";
+pub(super) const PLACED: &str = "tileOrigin.placed";
 
 /// The fields that aren't print settings.
 const NOT_SETTINGS: [&str; 5] = ["printer", "toFile", "discard", "preset", "name"];
@@ -576,6 +576,9 @@ fn page_preview(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, pv:
 /// Move the placement so the art of `sheet` moves `(dx, dy)` points on the page: the move turned
 /// back onto the paper (the page may be turned or mirrored), at the art's scale.
 pub(super) fn move_placement(d: &mut Dialog, sheet: &Value, (dx, dy): (f64, f64)) {
+    if !(dx.is_finite() && dy.is_finite()) {
+        return;
+    }
     let n = |k: &str, i: usize| sheet[k].get(i).and_then(Value::as_f64);
     let (Some(a), Some(b), Some(c), Some(e)) = (n("transform", 0), n("transform", 1), n("transform", 2), n("transform", 3)) else { return };
     let (Some(sx), Some(sy)) = (n("scale", 0), n("scale", 1)) else { return };
@@ -590,14 +593,20 @@ pub(super) fn move_placement(d: &mut Dialog, sheet: &Value, (dx, dy): (f64, f64)
         // Pages the Print Tiling tool placed: their corner moves the other way over the art.
         let x = get(d, "tileOrigin.x").as_f64().unwrap_or(0.0) - px / sx;
         let y = get(d, "tileOrigin.y").as_f64().unwrap_or(0.0) - py / sy;
-        set(d, "tileOrigin.x", json!(round2(x)));
-        set(d, "tileOrigin.y", json!(round2(y)));
+        set(d, "tileOrigin.x", json!(within_limit(x)));
+        set(d, "tileOrigin.y", json!(within_limit(y)));
         return;
     }
     let x = get(d, "placement.x").as_f64().unwrap_or(0.0) + px;
     let y = get(d, "placement.y").as_f64().unwrap_or(0.0) + py;
-    set(d, "placement.x", json!(round2(x)));
-    set(d, "placement.y", json!(round2(y)));
+    set(d, "placement.x", json!(within_limit(x)));
+    set(d, "placement.y", json!(within_limit(y)));
+}
+
+/// A placement or tile origin as the engine takes it: two decimals, at most 14400 pt either way
+/// (a drag far past the paper stops there instead of making the settings invalid).
+fn within_limit(v: f64) -> f64 {
+    round2(v).clamp(-14_400.0, 14_400.0)
 }
 
 fn round2(v: f64) -> f64 {

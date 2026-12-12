@@ -73,12 +73,12 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, 
     let size = egui::vec2(sheet["width"].as_f64().unwrap_or(0.0) as f32, sheet["height"].as_f64().unwrap_or(0.0) as f32);
     let bar = ui.spacing().scroll.bar_width;
     // Points per pt at each zoom level, in this room.
+    let whole = ((view.width() - 2.0 * PAD) / size.x).min((view.height() - 2.0 * PAD) / size.y);
     let scale_of = |zoom: &str| match zoom {
         "width" => (view.width() - 2.0 * PAD - bar) / size.x,
-        "50" => 0.5,
-        "100" => 1.0,
-        "200" => 2.0,
-        _ => ((view.width() - 2.0 * PAD) / size.x).min((view.height() - 2.0 * PAD) / size.y),
+        "page" => whole,
+        // A percentage, whatever the list has: 10% to 800%.
+        percent => percent.parse::<f32>().ok().filter(|p| p.is_finite()).map_or(whole, |p| p.clamp(super::MIN_ZOOM, super::MAX_ZOOM) / 100.0),
     };
     if !(scale_of(&d.str(ZOOM)).is_finite() && scale_of(&d.str(ZOOM)) > 0.0) {
         return;
@@ -205,6 +205,8 @@ fn draw(
     let mut clicked = (false, false);
     // Where each slot is on the screen, with its 0-based index.
     let mut at: Vec<(usize, egui::Rect)> = vec![];
+    // The art's body and handles (Selection tool, no imposition or tiling).
+    super::place_bar::grips(app, ui, d, sheet, page, fit);
     if picking {
         headers(ui, d, cells, page, &to_screen);
     }

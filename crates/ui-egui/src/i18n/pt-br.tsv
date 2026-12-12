@@ -6485,3 +6485,17 @@ swatch	Yellow Green	Verde-amarelado
 	Pick row {n}	Escolhe a linha {n}
 @plural	Page {page} doesn't exist: the document has {n} page|Page {page} doesn't exist: the document has {n} pages	A página {page} não existe: o documento tem {n} página|A página {page} não existe: o documento tem {n} páginas
 	Pick the slots first	Escolha as casas primeiro
+	Keep proportions	Manter a proporção
+	As in the document	Como no documento
+	Center on page	Centralizar na página
+	Fit to page	Ajustar à página
+	Move the art	Mover a arte
+	Resize from the top left corner	Redimensionar pelo canto superior esquerdo
+	Resize from the top side	Redimensionar pelo lado superior
+	Resize from the top right corner	Redimensionar pelo canto superior direito
+	Resize from the left side	Redimensionar pelo lado esquerdo
+	Resize from the right side	Redimensionar pelo lado direito
+	Resize from the bottom left corner	Redimensionar pelo canto inferior esquerdo
+	Resize from the bottom side	Redimensionar pelo lado inferior
+	Resize from the bottom right corner	Redimensionar pelo canto inferior direito
+	Tiling places the pages: turn it off to move or resize the art here	O lado a lado posiciona as páginas: desligue-o para mover ou redimensionar a arte aqui

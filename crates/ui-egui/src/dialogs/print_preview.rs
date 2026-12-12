@@ -25,12 +25,17 @@
 //! document, whose shortcuts sleep while the window is open. Ctrl+P prints, Page Up and Page Down
 //! change sheet, Escape closes.
 //!
+//! With the Selection tool and no imposition the art itself can be moved and resized ([`place_bar`]:
+//! its handles on the sheet and the bar of X, Y, Width, Height, the proportion lock `__lock`, Scale
+//! and Position), writing the Print dialog's own placement and scaling fields.
+//!
 //! Close and Escape (`ui.dialog.cancel`, [`close`]) go back to the Print dialog with the fields as
 //! they are when it was opened from there; opened from the menu they keep the settings with the
 //! document (`print.setup`, as the Print dialog's Done does) and close. Print (`ui.dialog.confirm`)
 //! keeps them and prints, as the Print dialog's Print does.
 
 mod impose_bar;
+mod place_bar;
 mod sheet;
 mod slots;
 
@@ -57,10 +62,12 @@ const SELECTED: &str = "__selected";
 const ANCHOR: &str = "__anchor";
 const NOTICE: &str = "__notice";
 const UNDO: &str = "__undo";
+/// Whether the Width and Height keep their proportion (on unless turned off).
+const LOCK: &str = "__lock";
 /// The most earlier `imposition` values `__undo` keeps.
 const UNDO_LIMIT: usize = 100;
 /// The fields only the window has, which the Print dialog leaves out.
-const OWN: [&str; 7] = [FROM, TOOL, ZOOM, SELECTED, ANCHOR, NOTICE, UNDO];
+const OWN: [&str; 8] = [FROM, TOOL, ZOOM, SELECTED, ANCHOR, NOTICE, UNDO, LOCK];
 
 /// The tools: field value, name, key and icon.
 const TOOLS: [(&str, &str, egui::Key, &str); 4] = [
@@ -70,8 +77,13 @@ const TOOLS: [(&str, &str, egui::Key, &str); 4] = [
     ("zoom", "Zoom", egui::Key::Z, "tool-zoom"),
 ];
 
-/// The zooms: field value and name.
-const ZOOMS: [(&str, &str); 5] = [("page", "Full Page"), ("width", "Page Width"), ("50", "50%"), ("100", "100%"), ("200", "200%")];
+/// The zooms the list and the wheel step through: field value and name. `__zoom` also takes any
+/// other percentage from [`MIN_ZOOM`] to [`MAX_ZOOM`] (`"25"`), which the wheel steps from.
+const ZOOMS: [(&str, &str); 7] =
+    [("page", "Full Page"), ("width", "Page Width"), ("50", "50%"), ("100", "100%"), ("200", "200%"), ("400", "400%"), ("800", "800%")];
+/// The smallest and largest zoom (percent).
+const MIN_ZOOM: f32 = 10.0;
+const MAX_ZOOM: f32 = 800.0;
 
 /// The room between the window and the app's edges (points).
 const EDGE: f32 = 24.0;
@@ -239,6 +251,8 @@ fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
                 ui.allocate_ui_with_layout(ui.available_size(), egui::Layout::top_down(egui::Align::Min), |ui| {
                     // The Imposition bar, and the band when the grid doesn't fit, above the sheet.
                     impose_bar::show(app, ui, &mut d);
+                    // With the Selection tool and no imposition, the art's position and size.
+                    place_bar::show(app, ui, &mut d);
                     ui.allocate_ui(ui.available_size(), |ui| match sheets.get(index) {
                         Some(sheet) => sheet::show(app, ui, &mut d, sheet),
                         None => nothing(app, ui, pv),
@@ -335,8 +349,9 @@ fn top_bar(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, state: i
         ui.add_space(12.0);
         ui.label(tl!("Zoom:"));
         let names: Vec<&str> = ZOOMS.iter().map(|(_, n)| tl!(n)).collect();
-        let at = ZOOMS.iter().position(|(z, _)| *z == d.str(ZOOM)).unwrap_or(0);
-        if let Some(i) = widgets::dropdown_names_named(ui, "print-preview-zoom", Some(tl!("Zoom")), names[at], &names, 120.0) {
+        let now = d.str(ZOOM);
+        let shown = ZOOMS.iter().position(|(z, _)| *z == now).map_or_else(|| format!("{now}%"), |i| names[i].to_string());
+        if let Some(i) = widgets::dropdown_names_named(ui, "print-preview-zoom", Some(tl!("Zoom")), &shown, &names, 120.0) {
             d.fields.insert(ZOOM.into(), json!(ZOOMS[i].0));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
