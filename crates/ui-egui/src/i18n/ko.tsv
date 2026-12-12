@@ -1059,7 +1059,6 @@ digits	Malayalam	말라얄람어
 	Butt Cap	버트 캡
 	Byte Order:	바이트 순서:
 	CMYK colours print with their own values; off, they go through the colour settings too.	CMYK 색상은 자체 값으로 인쇄되며, 끄면 색상 설정도 거칩니다.
-	Can't print these settings: see the Summary	이 설정으로는 인쇄할 수 없습니다. 요약을 확인하세요
 	Cancel	취소
 	Cancel Key Object	키 개체 취소
 	Canvas Color	캔버스 색상
@@ -2561,7 +2560,6 @@ diagnostics	ui	UI
 	Print	인쇄
 	Print Layers:	인쇄할 레이어:
 	Print Preset	인쇄 사전 설정
-	Print Preset:	인쇄 사전 설정:
 	Print Presets	인쇄 사전 설정
 	Print Preview	인쇄 미리 보기
 	Print Setup	인쇄 설정

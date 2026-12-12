@@ -2381,7 +2381,6 @@ digits	Malayalam	Malayalam
 	Artboard {number}	Tegnebræt {number}
 	Auto-Rotate (turn the paper to each artboard)	Auto-rotér (drej papiret til hvert tegnebræt)
 	Automatic flatness	Automatisk fladhed
-	Can't print these settings: see the Summary	Disse indstillinger kan ikke udskrives: se oversigten
 	CMYK colours print with their own values; off, they go through the colour settings too.	CMYK-farver udskrives med deres egne værdier; slået fra går de også gennem farveindstillingerne.
 	Collate	Sortér
 	Composite colours are converted to it; separations separate with it when it is a CMYK profile.	Kompositfarver konverteres til den; separationer separeres med den, når det er en CMYK-profil.
@@ -2415,7 +2414,6 @@ digits	Malayalam	Malayalam
 	Preserve CMYK Numbers	Bevar CMYK-tal
 	Previous page	Forrige side
 	Print Layers:	Udskriv lag:
-	Print Preset:	Udskriftsforudindstilling:
 	Printer	Printer
 	Printer profile:	Printerprofil:
 	Printer:	Printer:

@@ -12,8 +12,9 @@
 //! PDF instead) and UI-only `__` keys, so agents fill the dialog with `ui.dialog.set`: `__section`
 //! names the tab shown, and the sections of the dialog before the tabs still name the tab their
 //! options went to ([`tab_of`]); `__sheet` is the sheet the thumbnail shows (0-based) and
-//! `__thumbnail` false hides it; `__artboards`, `__pages` and `__pagesText` keep the General tab's
-//! range choices. Print (OK, `ui.dialog.confirm`) keeps the settings with the document
+//! `__thumbnail` false hides it; `__artboards` (the range choice Ignore Artboards
+//! replaced), `__pagesText` (the pages typed while Current Page is chosen) and `__pages` (Pages,
+//! not Current Page, is the choice) keep the General tab's range choices. Print (OK, `ui.dialog.confirm`) keeps the settings with the document
 //! (`print.setup`) and prints them (`file.print`); Apply (`apply: true`, then confirm) only keeps
 //! them and the dialog stays open; Done (`discard: true`, then confirm: automation only, the
 //! dialog has no Done button any more) keeps them and closes; Cancel keeps nothing more. Keeping
@@ -89,7 +90,7 @@ pub(super) const PRESET_SPEC: DialogSpec = DialogSpec {
 
 /// The preset editor's field holding the name of the saved preset it edits (empty: a new one).
 const EDITING: &str = "__editing";
-/// The field holding the name typed for Save Preset… (present while that row shows).
+/// The field holding the name typed for Save As… (present while that row shows).
 const SAVE_AS: &str = "__savePresetAs";
 /// The preset whose settings were loaded last (`preset` loads its settings when it differs).
 const LOADED: &str = "__loaded";
@@ -186,7 +187,7 @@ fn fields_of(set: &PrintSettings) -> Result<serde_json::Map<String, Value>, Stri
     }
 }
 
-/// Drop the name Save Preset… asks for (its row closes).
+/// Drop the name Save As… asks for (its row closes).
 pub(super) fn stop_saving_preset(d: &mut Dialog) {
     d.fields.remove(SAVE_AS);
 }
@@ -218,7 +219,7 @@ pub(super) fn sync_preset(app: &VectorcraftApp, d: &mut Dialog) -> Result<(), St
     Ok(())
 }
 
-/// Save Preset…: save the settings under the typed name and pick that preset.
+/// Save As…: save the settings under the typed name and pick that preset.
 fn save_preset(app: &mut VectorcraftApp, d: &mut Dialog) -> Result<Value, String> {
     let r = app.run("print.presets.save", json!({ "name": d.str(SAVE_AS), "preset": DEFAULT_PRESET, "settings": settings(d) }))?;
     d.fields.remove(SAVE_AS);
@@ -280,7 +281,7 @@ pub(super) fn settings(d: &Dialog) -> Value {
 /// Print, Apply ([`APPLY`]) or Done (`discard`): keep the settings with the document (one undo
 /// step when they changed; none, and the document untouched, when they didn't), then Print prints
 /// them and closes, Done closes and Apply stays open. Settings that can't print keep the dialog
-/// open, unchanged. While Save Preset… asks for a name, it saves the preset instead. Print
+/// open, unchanged. While Save As… asks for a name, it saves the preset instead. Print
 /// Preview's Print and Close confirm through here too.
 pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
     let mut d = d.clone();
@@ -290,7 +291,7 @@ pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, Str
     let synced = sync_preset(app, &mut d);
     app.ui.dialog = Some(d.clone());
     synced?;
-    // While Save Preset… asks for a name, OK (and Enter) saves the preset instead.
+    // While Save As… asks for a name, OK (and Enter) saves the preset instead.
     if d.fields.contains_key(SAVE_AS) {
         let r = save_preset(app, &mut d);
         app.ui.dialog = Some(d);

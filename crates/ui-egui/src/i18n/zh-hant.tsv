@@ -330,7 +330,6 @@ font-technology	Variable	可變
 	Butt Cap	平端點
 	Byte Order:	位元組順序：
 	Calligraphic	書法
-	Can't print these settings: see the Summary	無法列印這些設定：請見摘要
 	Cancel	取消
 	Cancel Key Object	取消關鍵物件
 	Canvas Color	畫布顏色
@@ -3372,7 +3371,6 @@ diagnostics	ui	介面
 	Print as Bitmap	以點陣圖列印
 	Print Layers:	列印圖層：
 	Print Preset	列印預設集
-	Print Preset:	列印預設集：
 	Print Presets	列印預設集
 	Print presets	列印預設集
 	Print Presets…	列印預設集…

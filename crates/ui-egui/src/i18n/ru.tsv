@@ -366,7 +366,6 @@ font-technology	Variable	Вариативные
 	Butt Cap	Стыковое окончание
 	Byte Order:	Порядок байтов:
 	Calligraphic	Каллиграфическая
-	Can't print these settings: see the Summary	Невозможно напечатать с этими параметрами: см. сводку
 	Cancel	Отмена
 	Cancel Key Object	Отменить ключевой объект
 	Canvas Color	Цвет холста
@@ -2512,7 +2511,6 @@ diagnostics	ui	интерфейс
 	Print as Bitmap	Печатать как растровое изображение
 	Print Layers:	Печатать слои:
 	Print Preset	Набор печати
-	Print Preset:	Набор печати:
 	Print Presets	Наборы печати
 	Print presets	Наборы печати
 	Print Presets…	Наборы печати…

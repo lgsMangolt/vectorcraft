@@ -113,7 +113,7 @@ pub(super) fn show(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
 fn imposition(ui: &mut egui::Ui, d: &mut Dialog) {
     let now = impose_bar::current(d);
     ui.horizontal(|ui| {
-        for (label, id, value, set) in [
+        for (label, id, value, apply) in [
             (tl!("Columns:"), "columns", now.columns, (|i: &mut Imposition, v: u32| i.columns = v) as fn(&mut Imposition, u32)),
             (tl!("Rows:"), "rows", now.rows, |i, v| i.rows = v),
         ] {
@@ -122,7 +122,7 @@ fn imposition(ui: &mut egui::Ui, d: &mut Dialog) {
             if let Some(v) = widgets::range_field(ui, ("print-layout-grid", id), f64::from(value), 1.0..=f64::from(MAX_GRID), "", 0, 52.0)
                 && v.is_finite()
             {
-                impose_bar::edit(ui.ctx(), d, |i| set(i, v.round().clamp(1.0, f64::from(MAX_GRID)) as u32));
+                impose_bar::edit(ui.ctx(), d, |i| apply(i, v.round().clamp(1.0, f64::from(MAX_GRID)) as u32));
             }
             ui.add_space(6.0);
         }
@@ -130,7 +130,7 @@ fn imposition(ui: &mut egui::Ui, d: &mut Dialog) {
     // Off with a 1 × 1 grid: no imposition to put a gap in.
     ui.add_enabled_ui(now.active(), |ui| {
         ui.horizontal(|ui| {
-            for (label, id, pt, set) in [
+            for (label, id, pt, apply) in [
                 (tl!("H gap:"), "gapX", now.gap_x, (|i: &mut Imposition, v: f64| i.gap_x = v) as fn(&mut Imposition, f64)),
                 (tl!("V gap:"), "gapY", now.gap_y, |i, v| i.gap_y = v),
             ] {
@@ -142,7 +142,7 @@ fn imposition(ui: &mut egui::Ui, d: &mut Dialog) {
                     && mm != shown
                 {
                     // Millimetres to a hundredth, kept in points, never past what the engine takes.
-                    impose_bar::edit(ui.ctx(), d, |i| set(i, Unit::Millimeters.to_pt(mm).clamp(0.0, MAX_GAP)));
+                    impose_bar::edit(ui.ctx(), d, |i| apply(i, Unit::Millimeters.to_pt(mm).clamp(0.0, MAX_GAP)));
                 }
                 ui.label(egui::RichText::new("mm").color(Tokens::get(ui.ctx()).text_dim));
                 ui.add_space(6.0);

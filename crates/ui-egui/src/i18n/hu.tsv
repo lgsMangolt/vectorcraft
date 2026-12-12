@@ -515,7 +515,6 @@ font-technology	Variable	Változó
 	Can't open “{name}”.	Nem nyitható meg: „{name}”.
 	Can't save “{name}”.	Nem menthető: „{name}”.
 	Can't export “{name}”.	Nem exportálható: „{name}”.
-	Can't print these settings: see the Summary	Ezekkel a beállításokkal nem lehet nyomtatni: lásd az Összegzést
 	Cancel	Mégse
 	Cancel Key Object	Kulcsobjektum megszüntetése
 	Canvas	Vászon
@@ -3025,7 +3024,6 @@ diagnostics	ui	felület
 	Print as Bitmap	Nyomtatás bitképként
 	Print Layers:	Nyomtatandó rétegek:
 	Print Preset	Nyomtatási előbeállítás
-	Print Preset:	Nyomtatási előbeállítás:
 	Print Presets	Nyomtatási előbeállítások
 	Print presets	Nyomtatási előbeállítások
 	Print Presets…	Nyomtatási előbeállítások…

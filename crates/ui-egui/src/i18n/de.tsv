@@ -343,7 +343,6 @@ font-technology	Variable	Variabel
 	Butt Cap	Abgeflachter Abschluss
 	Byte Order:	Bytereihenfolge:
 	Calligraphic	Kalligrafie
-	Can't print these settings: see the Summary	Mit diesen Einstellungen kann nicht gedruckt werden: siehe Übersicht
 	Cancel	Abbrechen
 	Cancel Key Object	Basisobjekt aufheben
 	Canvas Color	Farbe der Arbeitsfläche
@@ -2441,7 +2440,6 @@ diagnostics	ui	Oberfläche
 	Print as Bitmap	Als Bitmap drucken
 	Print Layers:	Ebenen drucken:
 	Print Preset	Druckvorgabe
-	Print Preset:	Druckvorgabe:
 	Print Presets	Druckvorgaben
 	Print presets	Druckvorgaben
 	Print Presets…	Druckvorgaben…

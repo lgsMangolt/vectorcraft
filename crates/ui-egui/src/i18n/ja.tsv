@@ -1069,7 +1069,6 @@ digits	Malayalam	マラヤーラム数字
 	Butt Cap	先端なし
 	Byte Order:	バイト順序:
 	CMYK colours print with their own values; off, they go through the colour settings too.	CMYK カラーは元の値のままプリントされます。オフにすると、カラー設定も経由します。
-	Can't print these settings: see the Summary	この設定ではプリントできません。「サマリー」を確認してください
 	Cancel	キャンセル
 	Cancel Key Object	キーオブジェクトを解除
 	Canvas Color	カンバスカラー
@@ -2571,7 +2570,6 @@ diagnostics	ui	UI
 	Print	プリント
 	Print Layers:	プリントするレイヤー:
 	Print Preset	プリントプリセット
-	Print Preset:	プリントプリセット:
 	Print Presets	プリントプリセット
 	Print Preview	プリントプレビュー
 	Print Setup	プリント設定

@@ -362,7 +362,6 @@ font-technology	Variable	Варіативні
 	Butt Cap	Пряме закінчення
 	Byte Order:	Порядок байтів:
 	Calligraphic	Каліграфічна
-	Can't print these settings: see the Summary	Неможливо надрукувати такі параметри: див.
 	Cancel	Скасувати
 	Cancel Key Object	Скасувати ключовий об’єкт
 	Canvas Color	Колір полотна
@@ -2509,7 +2508,6 @@ diagnostics	ui	інтерфейс
 	Print as Bitmap	Друк як растрове зображення
 	Print Layers:	Друкувати шари:
 	Print Preset	Набір друку
-	Print Preset:	Набір друку:
 	Print Presets	Набори друку
 	Print presets	Набори друку
 	Print Presets…	Набори друку…

@@ -368,7 +368,6 @@ font-technology	Variable	Variabili
 	Butt Cap	Estremità tronca
 	Byte Order:	Ordine dei byte:
 	Calligraphic	Calligrafico
-	Can't print these settings: see the Summary	Impossibile stampare con queste impostazioni: vedi il Riepilogo
 	Cancel	Annulla
 	Cancel Key Object	Annulla oggetto chiave
 	Canvas Color	Colore area di disegno
@@ -2517,7 +2516,6 @@ diagnostics	ui	interfaccia
 	Print as Bitmap	Stampa come bitmap
 	Print Layers:	Stampa livelli:
 	Print Preset	Preset di stampa
-	Print Preset:	Preset di stampa:
 	Print Presets	Preset di stampa
 	Print presets	Preset di stampa
 	Print Presets…	Preset di stampa…

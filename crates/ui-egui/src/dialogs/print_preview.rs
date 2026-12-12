@@ -10,7 +10,7 @@
 //! print settings, `printer`, `toFile`, `preset`…), so `ui.dialog.set` fills it as it fills that
 //! dialog, sections' settings included (`imposition.columns`), plus its own: `__from` (`print` or
 //! `menu`), `__tool` (`select`, `impose`, `marks` or `zoom`; at first `impose` with imposition on,
-//! else `select`), `__zoom` (`page`, `width`, `50`, `100` or `200`), `__sheet` (the sheet shown,
+//! else `select`), `__zoom` (`page`, `width` or a percentage from 10 to 800), `__sheet` (the sheet shown,
 //! 0-based), `__selected` (0-based slots), `__anchor` (the slot a Shift-click measures from),
 //! `__notice` (what the keyboard refused, announced), `__undo` (earlier `imposition` values, at
 //! most 100) and `__lock` (the art's proportion lock). Choosing a print preset (the list, or

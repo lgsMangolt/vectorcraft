@@ -2381,7 +2381,6 @@ digits	Malayalam	Malayalam
 	Artboard {number}	Artboard {number}
 	Auto-Rotate (turn the paper to each artboard)	Rotasi otomatis (putar kertas ke setiap artboard)
 	Automatic flatness	Flatness otomatis
-	Can't print these settings: see the Summary	Tidak dapat mencetak dengan pengaturan ini: lihat Ringkasan
 	CMYK colours print with their own values; off, they go through the colour settings too.	Warna CMYK dicetak dengan nilainya sendiri; bila nonaktif, warna tetap melalui pengaturan warna.
 	Collate	Susun
 	Composite colours are converted to it; separations separate with it when it is a CMYK profile.	Warna komposit dikonversi ke profil ini; separasi memisah dengannya bila merupakan profil CMYK.
@@ -2415,7 +2414,6 @@ digits	Malayalam	Malayalam
 	Preserve CMYK Numbers	Pertahankan angka CMYK
 	Previous page	Halaman sebelumnya
 	Print Layers:	Lapisan cetak:
-	Print Preset:	Preset cetak:
 	Printer	Printer
 	Printer profile:	Profil printer:
 	Printer:	Printer:

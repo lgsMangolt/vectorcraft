@@ -430,7 +430,6 @@ font-technology	Variable	Biến thiên
 	Can't open “{name}”.	Không thể mở “{name}”.
 	Can't save “{name}”.	Không thể lưu “{name}”.
 	Can't export “{name}”.	Không thể xuất “{name}”.
-	Can't print these settings: see the Summary	Không thể in các cài đặt này: xem Tóm tắt
 	Cancel	Hủy
 	Cancel Key Object	Hủy đối tượng chính
 	Canvas	Vùng vẽ
@@ -2809,7 +2808,6 @@ diagnostics	ui	giao diện
 	Print as Bitmap	In dưới dạng bitmap
 	Print Layers:	In lớp:
 	Print Preset	Thiết lập sẵn in
-	Print Preset:	Thiết lập sẵn in:
 	Print Presets	Thiết lập sẵn in
 	Print presets	Thiết lập sẵn in
 	Print Presets…	Thiết lập sẵn in…

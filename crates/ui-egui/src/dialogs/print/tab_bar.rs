@@ -1,12 +1,12 @@
 //! The Print dialog's row of tabs ([`super::TABS`]), on top of the dialog as CorelDRAW has them.
 //!
-//! A click chooses a tab (`__section`) and focuses it. Only the chosen tab is a stop of Tab; while it has the
-//! focus ← and → choose the tab beside it (past either end to the other), Home and End the first
-//! and the last, and the focus goes with them; Tab goes on into the tab's content. Screen readers
-//! hear each tab as "Tab Layout, 4 of 6", and the chosen one as "…, selected". The Issues tab
-//! counts the problems on its label ("⚠ 2 problems", or "No problems"; the app's alert icon stands
-//! in for ⚠ when the font lacks it); screen readers hear it
-//! as "Tab Issues: 2 problems, 6 of 6" or "Tab Issues: no problems, 6 of 6".
+//! A click chooses a tab (`__section`) and focuses it. Only the chosen tab is a stop of Tab; while
+//! it has the focus ← and → choose the tab beside it (past either end to the other), Home and End
+//! the first and the last, and the focus goes with them; Tab goes on into the tab's content. Screen
+//! readers hear each tab as "Tab Layout, 4 of 6", and the chosen one as "…, selected". The Issues
+//! tab counts the problems on its label ("⚠ 2 problems", or "No problems"; the app's alert icon
+//! stands in for ⚠ when the font lacks it); screen readers hear it as "Tab Issues: 2 problems, 6
+//! of 6" or "Tab Issues: no problems, 6 of 6".
 
 use serde_json::json;
 

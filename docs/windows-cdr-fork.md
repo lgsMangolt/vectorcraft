@@ -187,8 +187,8 @@ Everything on the sheet comes from `print.preview`: the window lays nothing out 
   Escape closes. The document's shortcuts sleep while the window is open. Zoom: Full Page, Page
   Width, 10%, 25%, 50%, 100%, 200%, 400% and 800%, or the wheel.
 - **Imposition bar** (Imposition tool): Grid row with columns, rows, the H and V gaps (mm to a
-  hundredth: 2.4 mm shows 2.4), a Cut marks checkbox (`imposition.cutMarks`, on by default, off
-  on a 1 × 1 grid) and Most That Fits (`print.imposition.most`); Pages row with the fill (one
+  hundredth: 2.4 mm shows 2.4), a Cut marks checkbox (`imposition.cutMarks`, on by default,
+  disabled on a 1 × 1 grid) and Most That Fits (`print.imposition.most`); Pages row with the fill (one
   sheet per page, Choose per slot, in sequence) and Undo. A grid that doesn't fit the paper puts a red band above the sheet (Use C × R,
   Undo) and turns Print off ("Doesn't fit the sheet"); a slot that asks for a page the document
   doesn't have makes it "Print anyway (1 problem)". Undo keeps the last 100 `imposition` values
@@ -234,8 +234,60 @@ Everything on the sheet comes from `print.preview`: the window lays nothing out 
   (`print.setup`) only when they changed, so looking leaves a document unchanged (no Undo step,
   not dirty). When the settings can't print the window stays open and `ui.dialog.cancel` returns
   the error instead of ok. Print is `ui.dialog.confirm`.
-- Known: the Print dialog's own thumbnail still shows only slot 1 of an imposed sheet (its
-  Summary says so); making it draw every slot with the Print Preview's sheet is PRINT.3.
+- The Print dialog's thumbnail draws every slot of an imposed sheet (PRINT.3, see below).
+
+## Print dialog with tabs (2026-12-09)
+
+The Print dialog (File > Print, `file.print`) is laid out in tabs, CorelDRAW-style (PRINT.3):
+General, Color, Composite, Layout, Prepress and Issues. Beside the tab's content sits the sheet
+as it prints; under it the summary line and the buttons. Everything drawn still comes from
+`print.preview`: the dialog lays nothing out itself. The preset editor (Edit > Print Presets)
+has the same tabs, without Destination, with the preset's name where the Print style goes.
+
+- **General.** Destination: the printer, a gear for the printer's settings (only when the
+  system has `print.printers.setup`), Orientation, and Print to File. Orientation reads "Printer
+  default (X)", where X is the orientation of the first previewed sheet: the engine has no real
+  printer default to ask. Print range: Current Document, Current Page or Pages (a typed range),
+  with Ignore Artboards turning the range off and giving it back when turned off again. Copies,
+  with a Collate drawing. Print style and Save As… (renamed from "Print Preset:" and "Save
+  Preset…", in Print Preview as well).
+- **Color, Composite, Prepress.** Color holds colour management. Composite holds the output, the
+  inks of separations, graphics, Print as Bitmap, overprints and the flattener preset. Prepress
+  holds the marks, the bleed and the unprintable margin.
+- **Layout.** Paper, orientation, layers, placement, scaling, tiling and an Imposition group:
+  the grid and the gaps, with the same fields and limits as Print Preview's bar, and Edit in
+  Print Preview… to go to the big window. Ignore Artboards is a checkbox here. Tiling (Overlap,
+  Tile Range) stays enabled while imposition is on: the engine decides what the two do together.
+- **Issues.** Each problem is an Error or a Warning in words, beside the alert icon (colour is
+  never the only signal), with its fix when there is one: "Go to slot N" (a slot asking for a
+  page the document lacks; opens Print Preview on that slot) and "Use the most that fits" (a grid
+  that doesn't fit the paper). The tab label counts the problems. The pages and the options
+  changed from the defaults stay below the list.
+- **Buttons.** ? (disabled: the app has no print help page yet), Print Preview…, ↗ (shows or hides
+  the thumbnail panel), then Print, Cancel and Apply. The summary line sits right above them, in
+  the alert colour when something is wrong. The thumbnail panel draws every slot of an imposed
+  sheet with Print Preview's own sheet drawing (the old one showed only slot 1). Print is Print
+  Preview's button: "Print anyway (1 problem)", or disabled with "Doesn't fit the sheet".
+- **Apply instead of Done.** Apply keeps the settings with the document (`print.setup`, only
+  when they changed, so looking leaves a document unchanged) and the dialog stays open. Cancel
+  keeps nothing more than the last Apply. Enter inside a focused field commits that field only;
+  Enter on no control prints, as a freshly opened dialog always did.
+- **Where the old sections went.** `__section` still takes the names the dialog had before the
+  tabs and shows the tab their content went to: Color Management → Color; Output, Graphics and
+  Advanced → Composite; Marks and Bleed → Prepress; Summary → Issues. Advanced was split: the
+  margin moved to Prepress; `printAsBitmap`, overprints and `flattenerPreset` to Composite. A
+  tab's own name works too.
+- **Automation.** `ui.dialog.confirm` still means Print. `apply: true` then confirm is Apply (the
+  dialog stays open; the flag is one-shot). `discard: true` then confirm is the old Done (keeps
+  the settings and closes; no button is drawn for it). `ui.dialog.cancel` closes without saving.
+  UI-only fields: `__section`, `__sheet` (the sheet the thumbnail shows, 0-based), `__thumbnail`
+  (false hides the panel), and `__artboards`, `__pagesText` and `__pages` for the range choices.
+- **Not shown, and why.** Status, Location and Comment: the engine has no such data to show.
+  Print as Bitmap isn't on General: it stays on Composite, where Advanced's other output
+  options went. The ? button does nothing because there is no print help page.
+- Known: an Error item shows the engine's own English prefix (for example "invalid parameters
+  for `print.preview`: …"), as it did in the old Summary. The alert icon (⚠) falls back to the
+  app's own icon when the font lacks the glyph.
 
 ## Fork identity and native control (local setup, 2026-11-05)
 
