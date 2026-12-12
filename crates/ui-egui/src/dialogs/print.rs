@@ -1,25 +1,31 @@
 //! File → Print: the Print dialog. CorelDRAW's tabs ([`TABS`], drawn by [`tab_bar`]): General
 //! ([`general_tab`]: the destination, the range, the copies and the print style), Color (colour
 //! management), Composite (output, the inks of separations, graphics, printing as a bitmap,
-//! overprints and the flattener), Layout ([`layout_tab`]: paper, orientation, the layers, placement, scaling,
-//! tiling and the Imposition grid), Prepress (marks, bleed and the unprintable margin) and Issues (the pages, the options
-//! changed and the warnings). Beside the tab's content a preview of the printed page: the arrows
-//! step through the pages, dragging the art moves its placement on the paper.
+//! overprints and the flattener), Layout ([`layout_tab`]: paper, orientation, the layers,
+//! placement, scaling, tiling and the Imposition grid), Prepress (marks, bleed and the unprintable
+//! margin) and Issues ([`issues_tab`]: each problem as an Error or a Warning with its fix, the
+//! pages and the options changed). Beside the tab's content the sheet as it prints ([`thumbnail`],
+//! which ↗ shows and hides); under them the summary line and the buttons ([`buttons`]).
 //!
 //! The fields are the print settings (`print.setup`'s; sections are objects such as `marks`) plus
 //! `printer` (a name from `print.printers`, "" the system's default), `toFile` (save the job as a
 //! PDF instead) and UI-only `__` keys, so agents fill the dialog with `ui.dialog.set`: `__section`
 //! names the tab shown, and the sections of the dialog before the tabs still name the tab their
-//! options went to ([`tab_of`]). Print (OK) keeps the settings with the document (`print.setup`)
-//! and prints them (`file.print`); Done (`discard: true`, then confirm) only keeps them. The
-//! preview, the inks and the Issues tab come from `print.preview`: the dialog lays nothing out
-//! itself.
+//! options went to ([`tab_of`]); `__sheet` is the sheet the thumbnail shows (0-based) and
+//! `__thumbnail` false hides it; `__artboards`, `__pages` and `__pagesText` keep the General tab's
+//! range choices. Print (OK, `ui.dialog.confirm`) keeps the settings with the document
+//! (`print.setup`) and prints them (`file.print`); Apply (`apply: true`, then confirm) only keeps
+//! them and the dialog stays open; Done (`discard: true`, then confirm: automation only, the
+//! dialog has no Done button any more) keeps them and closes; Cancel keeps nothing more. Keeping
+//! settings the document already has changes nothing (no Undo step). Enter in a field takes the
+//! field's value only; Enter on no control is Print. The thumbnail, the inks and the Issues tab
+//! come from `print.preview`: the dialog lays nothing out itself.
 //!
 //! `preset` names the print preset (the General tab's Print style) whose settings were loaded last:
 //! setting it (the list, or `ui.dialog.set`) loads that preset's settings. Save As… names the
-//! settings as a preset
-//! (`print.presets.save`). The same dialog edits a preset (kind `printPreset`, from Edit → Print
-//! Presets): a `name` instead of the preset and printer, and OK saves the preset.
+//! settings as a preset (`print.presets.save`). The same dialog edits a preset (kind
+//! `printPreset`, from Edit → Print Presets): the same tabs, without the Destination, with the
+//! preset's `name` where the Print style goes, and its own Save Preset and Cancel.
 
 use std::sync::{Arc, LazyLock};
 
@@ -38,14 +44,37 @@ use crate::theme::Tokens;
 use crate::{VectorcraftApp, widgets};
 use vectorcraft_engine::cmd::printpresets::DEFAULT_PRESET;
 
+mod buttons;
 mod general_tab;
+mod issues_tab;
 mod layout_tab;
 mod tab_bar;
+mod thumbnail;
+
+#[cfg(test)]
+pub(super) use buttons::summary_line;
+#[cfg(test)]
+pub(super) use issues_tab::imposition_note;
 
 pub(super) const KIND: &str = "print";
 
-pub(super) const SPEC: DialogSpec =
-    DialogSpec { heading: |_| tl!("Print").into(), body, confirm, ok: Some("Print"), discard: Some("Done"), ..DialogSpec::FORM };
+/// Its buttons are its own ([`buttons`]); `discard` (Done) and [`APPLY`] stay fields automation
+/// confirms with.
+pub(super) const SPEC: DialogSpec = DialogSpec {
+    heading: |_| tl!("Print").into(),
+    body,
+    body_with_actions: Some(body_with_buttons),
+    confirm,
+    ok: Some("Print"),
+    discard: Some("Done"),
+    inputs: |_| &[APPLY],
+    ..DialogSpec::FORM
+};
+
+/// The field Apply sets before confirming: keep the settings, stay open.
+pub(super) const APPLY: &str = "apply";
+/// The field that hides the sheet beside the tabs when false.
+const THUMBNAIL: &str = "__thumbnail";
 
 /// The dialog kind of the preset editor (New / Edit in Edit → Print Presets).
 pub(super) const PRESET_KIND: &str = "printPreset";
@@ -117,14 +146,11 @@ pub(super) fn takes_path(kind: &str, path: &str) -> bool {
 pub(super) const PLACED: &str = "tileOrigin.placed";
 
 /// The fields that aren't print settings.
-const NOT_SETTINGS: [&str; 5] = ["printer", "toFile", "discard", "preset", "name"];
+const NOT_SETTINGS: [&str; 6] = ["printer", "toFile", "discard", APPLY, "preset", "name"];
 
 /// The Printer list's entries besides the system's printers.
 const DEFAULT_PRINTER: &str = "Default Printer";
 const PDF_FILE: &str = "PDF File";
-
-/// The preview's size in the section column.
-const PREVIEW: egui::Vec2 = egui::vec2(super::save_pdf::LIST_WIDTH - 12.0, 168.0);
 
 /// Open the Print dialog on the document's print settings and the printer used last (the system's
 /// default when none was, or it is gone).
@@ -251,14 +277,16 @@ pub(super) fn settings(d: &Dialog) -> Value {
     p
 }
 
-/// Print, or Done (`discard`): keep the settings with the document (one undo step when they
-/// changed), then print them; settings that can't print keep the dialog open, unchanged. While
-/// Save Preset… asks for a name, it saves the preset instead. Print Preview's Print and Close
-/// confirm through here too.
+/// Print, Apply ([`APPLY`]) or Done (`discard`): keep the settings with the document (one undo
+/// step when they changed; none, and the document untouched, when they didn't), then Print prints
+/// them and closes, Done closes and Apply stays open. Settings that can't print keep the dialog
+/// open, unchanged. While Save Preset… asks for a name, it saves the preset instead. Print
+/// Preview's Print and Close confirm through here too.
 pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
     let mut d = d.clone();
-    // Done's flag holds for this press only: the dialog may stay open.
+    // Done's and Apply's flags hold for this press only: the dialog may stay open.
     let done = d.fields.remove("discard").is_some_and(|v| v == true);
+    let apply = d.fields.remove(APPLY).is_some_and(|v| v == true);
     let synced = sync_preset(app, &mut d);
     app.ui.dialog = Some(d.clone());
     synced?;
@@ -269,18 +297,19 @@ pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, Str
         return r;
     }
     let settings = settings(&d);
-    // Done with the settings the document has (its defaults when never set up): nothing to keep,
-    // so the document gets no Undo step and isn't changed by only looking.
-    if done && unchanged(app, &settings) {
-        app.ui.dialog = None;
-        return Ok(json!({ "settings": settings }));
+    // Done or Apply with the settings the document has (its defaults when never set up): nothing
+    // to keep, so the document gets no Undo step and isn't changed by only looking.
+    let keep = !((done || apply) && unchanged(app, &settings));
+    if keep {
+        let p = json!({ "settings": settings });
+        // Laid out first, so a bad range or overlap is refused before anything is kept.
+        app.session.execute("print.preview", &p).map_err(|e| e.to_string())?;
+        app.run("print.setup", p)?;
     }
-    let p = json!({ "settings": settings });
-    // Laid out first, so a bad range or overlap is refused before anything is kept.
-    app.session.execute("print.preview", &p).map_err(|e| e.to_string())?;
-    app.run("print.setup", p)?;
-    if done {
-        app.ui.dialog = None;
+    if done || apply {
+        if done {
+            app.ui.dialog = None;
+        }
         return Ok(json!({ "settings": settings }));
     }
     let r = crate::print::run(app, &json!({ "settings": settings, "printer": d.str("printer"), "toFile": d.bool("toFile") }))?;
@@ -305,15 +334,35 @@ fn unchanged(app: &VectorcraftApp, settings: &Value) -> bool {
 
 // ---------- the dialog ----------
 
+/// The preset editor: the tabs and the sheet; the frame draws Save Preset and Cancel.
 fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
+    draw(app, ui, d);
+    false
+}
+
+/// The Print dialog: the tabs, the sheet, the summary and its own buttons.
+fn body_with_buttons(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> super::DialogAction {
+    // Enter acts on the control that has the keyboard (a field takes its value, a button presses
+    // itself), so it doesn't also print; with none, Enter is Print. While Save As… asks for a name,
+    // Enter saves the preset, as Print does then.
+    let enter_on_control = ui.input(|i| i.key_pressed(egui::Key::Enter)) && ui.memory(|m| m.focused().is_some()) && !d.fields.contains_key(SAVE_AS);
+    let act = draw(app, ui, d);
+    if enter_on_control || d.kind != KIND {
+        widgets::reject_dialog_commit(ui.ctx());
+    }
+    match act {
+        Some(buttons::Act::Print | buttons::Act::Apply) => super::DialogAction::Confirm,
+        Some(buttons::Act::Cancel) => super::DialogAction::Cancel,
+        None => super::DialogAction::None,
+    }
+}
+
+/// The tabs, the chosen tab's content with the sheet beside it, and in the Print dialog the
+/// summary and the buttons → what a button asked for. The sheet is drawn last, so Tab goes from
+/// the tabs into the content, then to the buttons, and only then to the sheet.
+fn draw(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> Option<buttons::Act> {
     if let Err(e) = sync_preset(app, d) {
         app.status(e);
-    }
-    if d.kind == PRESET_KIND {
-        row_with(ui, tl!("Preset name:"), TOP_LABEL_WIDTH, |ui| {
-            form::text_edit(ui, d, "name", 288.0);
-        });
-        ui.add_space(10.0);
     }
     general_tab::remember(d);
     let preview = preview_of(app, ui.ctx(), &settings(d));
@@ -322,17 +371,9 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
     tab_bar::show(ui, d, shown, issues(&preview, has_doc));
     ui.add_space(10.0);
     let tab = current_tab(d);
+    let kind = d.kind.clone();
+    let mut panel = None;
     ui.horizontal_top(|ui| {
-        super::save_pdf::section_frame(ui, |ui| {
-            page_preview(app, ui, d, &preview);
-            // The large preview, with these fields; Close there comes back here.
-            if d.kind == KIND
-                && widgets::flat_button(ui, tl!("Print Preview…"), PREVIEW.x).on_hover_text(tl!("Each sheet large, as it prints")).clicked()
-            {
-                super::print_preview::open_from_print(d);
-            }
-        });
-        ui.add_space(14.0);
         ui.vertical(|ui| {
             ui.set_width(500.0);
             egui::ScrollArea::vertical().id_salt(("print", tab)).max_height(380.0).auto_shrink([false, false]).show(ui, |ui| match tab {
@@ -340,12 +381,27 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
                 "Composite" => composite(app, ui, d, &preview),
                 "Layout" => layout_tab::show(app, ui, d),
                 "Prepress" => prepress(app, ui, d),
-                "Issues" => summary(ui, d, &preview, has_doc),
+                "Issues" => issues_tab::show(app, ui, d, &preview, has_doc),
                 _ => general_tab::show(app, ui, d, &preview),
             });
         });
+        if thumbnail::shown(d) {
+            ui.add_space(14.0);
+            panel = Some(ui.allocate_exact_size(thumbnail::ROOM, egui::Sense::hover()).0);
+        }
     });
-    false
+    // A fix of the Issues tab opened Print Preview: the dialog is that window now.
+    if d.kind != kind {
+        return None;
+    }
+    let act = if d.kind == KIND { buttons::show(ui, d, &preview, has_doc) } else { None };
+    if let Some(rect) = panel
+        && d.kind == kind
+    {
+        let mut room = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        thumbnail::show(app, &mut room, d, &preview);
+    }
+    act
 }
 
 /// The Print style row ([Default], the saved presets; Custom (not saved) once the settings differ
@@ -397,11 +453,12 @@ pub(super) fn preset_rows_sized(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: 
     }
 }
 
-/// Where the job goes, as the Printer list shows it: PDF File, the default printer or a printer's
-/// name.
+/// Where the job goes, as the Printer list shows it: PDF File (also whatever `toFile` says when
+/// there is no print service), the default printer or a printer's name.
 pub(super) fn destination(d: &Dialog) -> String {
     let printer = d.str("printer");
-    if d.bool("toFile") {
+    let no_service = d.fields.get("__printers").and_then(|p| p["service"].as_bool()) == Some(false);
+    if d.bool("toFile") || no_service {
         tl!(PDF_FILE).to_string()
     } else if printer.is_empty() {
         tl!(DEFAULT_PRINTER).to_string()
@@ -439,8 +496,7 @@ fn current_sheet<'a>(d: &Dialog, pv: &'a Value) -> Option<(usize, usize, &'a Val
     Some((i, sheets.len(), sheets.get(i)?))
 }
 
-/// A sheet with imposition: the preview draws only its first art slot, and dragging can't move
-/// it (imposition ignores the placement). A stop-gap until the large print preview.
+/// A sheet with imposition: dragging can't move its art (imposition ignores the placement).
 fn imposed(sheet: &Value) -> bool {
     sheet["cells"].as_array().is_some_and(|c| !c.is_empty())
 }
@@ -448,131 +504,6 @@ fn imposed(sheet: &Value) -> bool {
 /// Can dragging the preview of `sheet` move the placement? Not on an imposed sheet.
 pub(super) fn draggable(sheet: &Value) -> bool {
     !imposed(sheet)
-}
-
-/// The Summary's line for an imposed job (`None` without imposition): the grid, the sheets, and
-/// that the preview shows only the first slot.
-pub(super) fn imposition_note(pv: &Value) -> Option<String> {
-    let i = pv.get("imposition").filter(|i| i.is_object())?;
-    let n = |k: &str| i[k].as_u64().unwrap_or(0).to_string();
-    Some(crate::i18n::fmt(
-        tl!("Imposition {columns} × {rows}, {sheets} sheets: the preview shows slot 1 only"),
-        &[("columns", &n("columns")), ("rows", &n("rows")), ("sheets", &n("sheets"))],
-    ))
-}
-
-/// The preview: the page with its imageable area (dashed) and the art as it prints; ◀ ▶ step
-/// through the pages; dragging the art moves the placement (not when tiling, nor with
-/// imposition, whose sheets show only the first slot).
-fn page_preview(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>) {
-    let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(PREVIEW, egui::Sense::drag());
-    ui.painter().rect_filled(rect, 3.0, t.pasteboard);
-    let sheet = pv.as_ref().ok().and_then(|v| current_sheet(d, v));
-    let Some((index, count, sheet)) = sheet else {
-        let text = match pv {
-            _ if app.session.active().is_none() => tl!("Open a document to preview its pages"),
-            Ok(_) => tl!("Nothing to print"),
-            Err(_) => tl!("Can't print these settings: see Issues"),
-        };
-        let font = egui::FontId::proportional(11.0);
-        let galley = ui.painter().layout(text.into(), font, t.text_dim, rect.width() - 16.0);
-        ui.painter().galley(rect.center() - galley.size() / 2.0, galley, t.text_dim);
-        return;
-    };
-    let size = egui::vec2(sheet["width"].as_f64().unwrap_or(0.0) as f32, sheet["height"].as_f64().unwrap_or(0.0) as f32);
-    let fit = ((rect.width() - 16.0) / size.x).min((rect.height() - 16.0) / size.y);
-    if !(fit.is_finite() && fit > 0.0) {
-        return;
-    }
-    let page = egui::Rect::from_center_size(rect.center(), size * fit);
-    let to_screen = |x: f64, y: f64| page.min + egui::vec2(x as f32, y as f32) * fit;
-    let painter = ui.painter();
-    painter.rect_filled(page.translate(egui::vec2(2.0, 2.0)), 0.0, egui::Color32::from_black_alpha(60));
-    painter.rect_filled(page, 0.0, egui::Color32::WHITE);
-    // Dragging moves the art (and its trim box) on the paper; the placement changes on release.
-    let tiling = choice::<PrintScaling>(d, "scaling").is_some_and(PrintScaling::tiles);
-    let drag_id = egui::Id::unique("print-preview-drag");
-    let mut offset = ui.ctx().data(|m| m.get_temp::<egui::Vec2>(drag_id)).unwrap_or_default();
-    if !tiling && draggable(sheet) && resp.dragged() {
-        offset += resp.drag_delta();
-        ui.ctx().data_mut(|m| m.insert_temp(drag_id, offset));
-    }
-    let coeffs: Vec<f64> = sheet["transform"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
-    let clip = ui.painter().with_clip_rect(page);
-    if let ([a, b, c, dd, e, f], Some(area)) = (coeffs.as_slice(), rect_of(&sheet["area"])) {
-        let px = (f64::from(page.width().max(page.height()) * ui.ctx().pixels_per_point())).min(1024.0);
-        let layers = choice::<PrintLayers>(d, "printLayers").unwrap_or(PrintLayers::VisiblePrintable);
-        if let Some(tex) = art_texture(app, ui.ctx(), layers, area, px) {
-            let at = |x: f64, y: f64| to_screen(a * x + c * y + e, b * x + dd * y + f) + offset;
-            let mut mesh = egui::Mesh::with_texture(tex.id());
-            for (p, uv) in [
-                ((area.x0, area.y0), (0.0, 0.0)),
-                ((area.x1, area.y0), (1.0, 0.0)),
-                ((area.x1, area.y1), (1.0, 1.0)),
-                ((area.x0, area.y1), (0.0, 1.0)),
-            ] {
-                mesh.vertices.push(egui::epaint::Vertex { pos: at(p.0, p.1), uv: egui::pos2(uv.0, uv.1), color: egui::Color32::WHITE });
-            }
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            clip.add(mesh);
-        }
-    }
-    if resp.drag_stopped() && offset != egui::Vec2::ZERO {
-        move_placement(d, sheet, (f64::from(offset.x / fit), f64::from(offset.y / fit)));
-    }
-    if !resp.dragged() {
-        ui.ctx().data_mut(|m| m.remove::<egui::Vec2>(drag_id));
-    }
-    // The imageable area inside the device's margin, and the artboard's edge.
-    let margin = get(d, "margin").as_f64().unwrap_or(0.0) as f32 * fit;
-    if margin > 0.5 {
-        let r = page.shrink(margin);
-        let stroke = egui::Stroke::new(1.0, t.text_dim);
-        let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-        clip.extend(egui::Shape::dashed_line(&corners, stroke, 3.0, 2.0));
-    }
-    if let Some(trim) = rect_of(&sheet["trim"]) {
-        let r = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1)).translate(offset);
-        clip.rect_stroke(r, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Middle);
-    }
-    let resp = if tiling { resp } else { resp.on_hover_cursor(egui::CursorIcon::Grab) };
-    resp.on_hover_text(if tiling { tl!("The page as it prints") } else { tl!("Drag the art to move it on the paper") });
-    // ◀ n of N ▶, then what the page is.
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if widgets::icon_button_enabled(ui, "chevron-left", tl!("Previous page"), false, index > 0, 20.0).clicked() {
-            d.fields.insert("__sheet".into(), json!(index - 1));
-        }
-        let text = crate::i18n::fmt(tl!("{page} of {count}"), &[("page", &(index + 1).to_string()), ("count", &count.to_string())]);
-        ui.add_sized([PREVIEW.x - 44.0, 20.0], egui::Label::new(egui::RichText::new(text).size(11.5).color(t.text)));
-        if widgets::icon_button_enabled(ui, "chevron-right", tl!("Next page"), false, index + 1 < count, 20.0).clicked() {
-            d.fields.insert("__sheet".into(), json!(index + 1));
-        }
-    });
-    let mut what = vec![];
-    match sheet["artboard"].as_u64() {
-        Some(a) => what.push(crate::i18n::fmt(tl!("Artboard {number}"), &[("number", &(a + 1).to_string())])),
-        None => what.push(tl!("All the art").into()),
-    }
-    if let Some(tile) = sheet["tile"].as_u64() {
-        what.push(crate::i18n::fmt(tl!("tile {number}"), &[("number", &tile.to_string())]));
-    }
-    if let Some(ink) = sheet["ink"].as_str() {
-        what.push(ink.to_string());
-    }
-    let unit = app.session.general_unit();
-    let scale = sheet["scale"].as_array().map(|s| s.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default();
-    let scale = match scale.as_slice() {
-        [w, h] if (w - h).abs() < 1e-6 => format!("{}%", round2(*w)),
-        [w, h] => format!("{}% × {}%", round2(*w), round2(*h)),
-        _ => String::new(),
-    };
-    let paper = format!("{} × {}", unit.number(f64::from(size.x)), unit.format(f64::from(size.y)));
-    for line in [what.join(" · "), format!("{paper} · {scale}")] {
-        ui.label(egui::RichText::new(line).size(11.0).color(t.text_dim));
-    }
 }
 
 /// Move the placement so the art of `sheet` moves `(dx, dy)` points on the page: the move turned
@@ -615,36 +546,13 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// The art of `area` as it prints (only the layers that print), `px` pixels on its longest side;
-/// cached until the document, the layers or the size change.
-fn art_texture(app: &mut VectorcraftApp, ctx: &egui::Context, layers: PrintLayers, area: DRect, px: f64) -> Option<egui::TextureHandle> {
-    let st = app.session.active()?;
-    let bits = [area.x0, area.y0, area.x1, area.y1].map(f64::to_bits);
-    let stamp = egui::Id::unique((st.uid, st.revision, layers, bits, px.round() as u32));
-    let key = egui::Id::unique("print-preview-art");
-    if let Some((s, tex)) = ctx.data(|m| m.get_temp::<(egui::Id, egui::TextureHandle)>(key))
-        && s == stamp
-    {
-        return Some(tex);
-    }
-    // The artboards' background colors print behind the art.
-    let mut doc = st.doc.with_artboard_fills(0..st.doc.artboards.len()).unwrap_or_else(|| (*st.doc).clone());
-    vectorcraft_pdf::keep_layers(&mut doc.layers, layers);
-    let tex = widgets::region_texture(ctx, &mut app.canvas.renderer, "print-preview-art", &doc, area, px);
-    ctx.data_mut(|m| m.insert_temp(key, (stamp, tex.clone())));
-    Some(tex)
-}
-
 // ---------- the tabs ----------
 
-/// How many problems the Issues tab counts: the preview's warnings, or the reason the settings
-/// can't print (none for a preset edited without a document, which has no pages to lay out).
+/// How many problems the Issues tab counts ([`issues_tab::list`]): the preview's warnings, or the
+/// reason the settings can't print (none for a preset edited without a document, which has no
+/// pages to lay out).
 pub(super) fn issues(pv: &Result<Value, String>, has_doc: bool) -> usize {
-    match pv {
-        Ok(v) => v["warnings"].as_array().map_or(0, Vec::len),
-        Err(_) if has_doc => 1,
-        Err(_) => 0,
-    }
+    issues_tab::list(pv, has_doc).len()
 }
 
 /// Composite: how the job is output (mode, emulsion, image, printing as a bitmap), the inks of
@@ -836,44 +744,5 @@ pub(super) fn labelled(changed: &mut [Value]) {
         if let Some(l) = named {
             c["value"] = json!(l);
         }
-    }
-}
-
-fn summary(ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>, has_doc: bool) {
-    let t = Tokens::get(ui.ctx());
-    match pv {
-        Ok(v) => {
-            heading(ui, tl!("Pages"));
-            let per_copy = v["sheets"].as_array().map_or(0, Vec::len);
-            ui.label(
-                egui::RichText::new(crate::i18n::fmt(
-                    tl!("{pages} in all, {count} per copy"),
-                    &[("pages", &v["pages"].to_string()), ("count", &per_copy.to_string())],
-                ))
-                .color(t.text),
-            );
-            if let Some(line) = imposition_note(v) {
-                ui.label(egui::RichText::new(line).color(t.text));
-            }
-        }
-        // A preset edited without a document has no pages to count.
-        Err(_) if !has_doc => {}
-        Err(e) => {
-            heading(ui, tl!("Error"));
-            ui.label(egui::RichText::new(format!("⚠ {e}")).color(t.text));
-        }
-    }
-    heading(ui, tl!("Options"));
-    let mut changed = vec![];
-    vectorcraft_engine::cmd::fileio::pdf::changed("", &settings(d), &DEFAULTS, &mut changed);
-    changed.sort_by_key(|c| section_of(c["option"].as_str().unwrap_or_default()).0);
-    labelled(&mut changed);
-    if changed.is_empty() {
-        note(ui, tl!("Every option is at its default."));
-    }
-    super::save_pdf::option_rows(ui, &changed, option_label);
-    if let Ok(v) = pv {
-        heading(ui, tl!("Warnings"));
-        super::save_pdf::warning_rows(ui, v["warnings"].as_array().map(Vec::as_slice).unwrap_or_default());
     }
 }

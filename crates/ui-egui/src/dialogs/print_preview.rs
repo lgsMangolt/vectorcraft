@@ -129,6 +129,16 @@ pub(super) fn open_imposition_from_print(d: &mut Dialog) {
     d.fields.insert(TOOL.into(), json!("impose"));
 }
 
+/// The Print dialog's Go to slot N (its Issues tab): as [`open_imposition_from_print`], with slot
+/// `slot` (1-based) picked (`__selected`, 0-based).
+pub(super) fn open_slot_from_print(d: &mut Dialog, slot: usize) {
+    open_imposition_from_print(d);
+    d.fields.insert(SELECTED.into(), json!([slot.saturating_sub(1)]));
+}
+
+/// The sheet as Print Preview draws it, for the Print dialog's thumbnail ([`sheet::paint`]).
+pub(super) use sheet::paint as paint_sheet;
+
 fn open_from(d: &mut Dialog, from: &str) {
     d.kind = KIND.into();
     let imposed = serde_json::from_value::<PrintSettings>(print::settings(d)).ok().is_some_and(|s| s.imposed().is_some());
@@ -199,6 +209,7 @@ fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String> {
     let mut d = d.clone();
     print::stop_saving_preset(&mut d);
     d.fields.remove("discard");
+    d.fields.remove(print::APPLY);
     print::confirm(app, &d)
 }
 

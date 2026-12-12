@@ -31,7 +31,7 @@ use crate::{VectorcraftApp, i18n, widgets};
 
 /// How Print stands: what its button says and whether it can be pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PrintState {
+pub(in crate::dialogs) enum PrintState {
     /// Nothing to warn about.
     Ready,
     /// This many slots ask for a page that doesn't exist: they print empty.
@@ -41,12 +41,12 @@ pub(super) enum PrintState {
 }
 
 /// Whether the error of `print.preview` says the grid doesn't fit the paper.
-fn doesnt_fit(error: &str) -> bool {
+pub(in crate::dialogs) fn doesnt_fit(error: &str) -> bool {
     error.contains("doesn't fit") && error.contains("at most")
 }
 
 /// How Print stands for what `print.preview` returned.
-pub(super) fn print_state(preview: &Result<Value, String>) -> PrintState {
+pub(in crate::dialogs) fn print_state(preview: &Result<Value, String>) -> PrintState {
     match preview {
         Err(e) if doesnt_fit(e) => PrintState::Blocked,
         Ok(v) => match v["imposition"]["missing"].as_array().map_or(0, Vec::len) {
@@ -59,7 +59,7 @@ pub(super) fn print_state(preview: &Result<Value, String>) -> PrintState {
 
 /// The Print button as `state` says: normal, in the warning colour with the problems counted, or
 /// disabled. Anything but normal is announced.
-pub(super) fn print_button(ui: &mut egui::Ui, state: PrintState) -> egui::Response {
+pub(in crate::dialogs) fn print_button(ui: &mut egui::Ui, state: PrintState) -> egui::Response {
     let live = egui::accesskit::Live::Assertive;
     match state {
         PrintState::Ready => widgets::primary_button(ui, tl!("Print")),
@@ -176,7 +176,7 @@ fn settle_scrub(ctx: &egui::Context, d: &mut Dialog) {
 
 /// `print.imposition.most` for `settings` (columns and rows of the most that fit), kept until the
 /// settings or the document change. `None` when the engine can't say.
-fn most_of(app: &mut VectorcraftApp, ctx: &egui::Context, settings: &Value) -> Option<(u32, u32)> {
+pub(in crate::dialogs) fn most_of(app: &mut VectorcraftApp, ctx: &egui::Context, settings: &Value) -> Option<(u32, u32)> {
     let doc = app.session.active().map_or((0, 0), |s| (s.uid, s.revision));
     let stamp = egui::Id::unique((settings.to_string(), doc));
     let key = egui::Id::unique("print-preview-most");

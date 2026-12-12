@@ -2377,7 +2377,7 @@ digits	Malayalam	Malaiala
 	Save	Salvar
 	Save As	Salvar Como
 	Save As Preset…	Salvar como predefinição…
-	Save As…	Salvar Como…
+	Save As…	Salvar como…
 	Save Colors as Swatches	Salvar Cores como Amostras
 	Save Document	Salvar Documento
 	Save Document Info…	Salvar Informações do Documento…
@@ -6410,7 +6410,7 @@ swatch	Yellow Green	Verde-amarelado
 	Spike	Pico
 	Skip Spaces	Ignorar espaços
 @msg	The art is too large to copy as a picture: other apps get no PNG of it	A arte é grande demais para ser copiada como imagem: outros aplicativos não recebem um PNG dela
-	Imposition {columns} × {rows}, {sheets} sheets: the preview shows slot 1 only	Imposição {columns} × {rows}, {sheets} folha(s): a miniatura mostra só a casa 1
+	Imposition {columns} × {rows}, {sheets} sheets	Imposição {columns} × {rows}, {sheets} folha(s)
 	Imposition: Most That Fits	Imposição: Máximo que Cabe
 	Missing fonts: open their text as curves? It then prints exactly like the PDF, but can't be edited as text.	Fontes ausentes: abrir o texto delas em curvas? Assim imprime igual ao PDF, mas não dá para editar como texto.
 	Open as Curves	Abrir em curvas
@@ -6503,7 +6503,6 @@ swatch	Yellow Green	Verde-amarelado
 	Resize from the bottom side	Redimensionar pelo lado inferior
 	Resize from the bottom right corner	Redimensionar pelo canto inferior direito
 	Tiling places the pages: turn it off to move or resize the art here	O lado a lado posiciona as páginas: desligue-o para mover ou redimensionar a arte aqui
-	Layout	Layout
 	Prepress	Pré-impressão
 	Issues	Problemas
 	No problems	Sem problemas
@@ -6520,7 +6519,6 @@ swatch	Yellow Green	Verde-amarelado
 	Copies	Cópias
 	Number of Copies:	Número de cópias:
 	Print style:	Estilo de impressão:
-	Save As…	Salvar como…
 	Custom (not saved)	Personalizado (não salvo)
 	Printer default ({orientation})	Padrão da impressora ({orientation})
 	Printer default	Padrão da impressora
@@ -6534,3 +6532,15 @@ swatch	Yellow Green	Verde-amarelado
 	The page of each slot is chosen in Print Preview.	A página de cada casa só se escolhe na Visualizar impressão.
 	With imposition, each slot is the size of the artboard	Com a imposição, cada casa tem o tamanho da prancheta
 	Opens Print Preview with the Imposition tool	Abre a Visualizar impressão com a ferramenta Imposição
+	Error: {text}	Erro: {text}
+	Warning: {text}	Aviso: {text}
+	Go to slot {n}	Ir para a casa {n}
+	Use the most that fits	Usar o máximo que cabe
+	Opens Print Preview with this slot picked	Abre a Visualizar impressão com esta casa escolhida
+	Print help	Ajuda de impressão
+	There is no help page for printing yet	Ainda não há página de ajuda para impressão
+	Sheet thumbnail	Miniatura da folha
+	Shows or hides the sheet beside the dialog	Mostra ou esconde a folha ao lado da janela
+	Keeps the settings with the document; the dialog stays open	Guarda as configurações no documento; a janela continua aberta
+	The sheet as it prints	A folha como ela imprime
+@plural	{n} slot|{n} slots	{n} casa|{n} casas

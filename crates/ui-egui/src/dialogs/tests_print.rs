@@ -442,6 +442,15 @@ fn without_a_print_service_print_saves_a_pdf() {
     assert_eq!(written.borrow()[1].0, "/tmp/job.pdf");
     assert!(app.run("print.printerSetup", json!({})).is_err());
     assert_eq!(app.run("print.printers", json!({})).unwrap(), json!({"printers": [], "service": false, "setup": false}));
+    // The job goes to a file whatever `toFile` says: Print to File shows it, checked and disabled,
+    // and the destination reads PDF File.
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "toFile", json!(false));
+    let h = harness(app);
+    let to_file = h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Print to File");
+    assert_eq!(to_file.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    assert!(to_file.accesskit_node().is_disabled());
+    assert_eq!(value_of(&h, "Printer:"), "PDF File");
 }
 
 #[test]
@@ -467,7 +476,7 @@ fn dragging_the_preview_moves_the_placement_on_the_paper() {
 }
 
 #[test]
-fn the_control_channel_fills_and_confirms_the_dialog() {
+fn the_control_channel_still_fills_and_confirms_the_dialog() {
     let (mut app, jobs) = app();
     let ctx = egui::Context::default();
     let call = |app: &mut VectorcraftApp, method: &str, params: Value| {
@@ -492,24 +501,42 @@ fn the_control_channel_fills_and_confirms_the_dialog() {
     call(&mut app, "ui.dialog.set", json!({"field": "copies", "value": 5}));
     call(&mut app, "ui.dialog.confirm", json!({}));
     assert_eq!(app.session.active().unwrap().doc.print_setup.as_ref().unwrap()["copies"], 5);
+    assert!(app.ui.dialog.is_none(), "discard: true is still Done: it keeps the settings and closes");
     assert_eq!(jobs.borrow().len(), 1);
+    // Apply (`apply: true`, then confirm) keeps the settings and leaves the dialog open; confirm
+    // alone is still Print.
+    call(&mut app, "engine.execute", json!({"command": "file.print"}));
+    assert!(super::field_names(dialog(&mut app)).contains(&"apply".to_string()), "agents find Apply's field");
+    call(&mut app, "ui.dialog.set", json!({"field": "apply", "value": true}));
+    call(&mut app, "ui.dialog.set", json!({"field": "copies", "value": 6}));
+    call(&mut app, "ui.dialog.confirm", json!({}));
+    assert_eq!(app.session.active().unwrap().doc.print_setup.as_ref().unwrap()["copies"], 6);
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND), "Apply doesn't close");
+    assert!(!dialog(&mut app).fields.contains_key("apply"), "Apply's press doesn't stick to the dialog");
+    assert_eq!(jobs.borrow().len(), 1, "Apply doesn't print");
+    call(&mut app, "ui.dialog.confirm", json!({}));
+    assert!(app.ui.dialog.is_none());
+    assert_eq!(jobs.borrow().len(), 2, "confirm prints");
 }
 
 #[test]
-fn an_imposed_preview_says_it_shows_slot_one_and_cannot_be_dragged() {
+fn an_imposed_sheet_is_summed_up_without_a_slot_one_note_and_cannot_be_dragged() {
     let (mut app, _) = app();
     let plain = app.session.execute("print.preview", &json!({})).unwrap();
     assert_eq!(super::print::imposition_note(&plain), None);
     assert!(super::print::draggable(&plain["sheets"][0]));
     let imposed = app.session.execute("print.preview", &json!({"settings": {"imposition": {"columns": 2, "rows": 2}}})).unwrap();
-    assert_eq!(super::print::imposition_note(&imposed).as_deref(), Some("Imposition 2 × 2, 3 sheets: the preview shows slot 1 only"));
+    // The thumbnail draws every slot now: no note that it shows slot 1 only.
+    assert_eq!(super::print::imposition_note(&imposed).as_deref(), Some("Imposition 2 × 2, 3 sheets"));
     assert!(!super::print::draggable(&imposed["sheets"][0]), "dragging would edit the placement, which imposition ignores");
-    // The Summary and the preview draw with it.
+    // The Issues tab and the thumbnail draw with it.
     app.run("file.print", json!({})).unwrap();
     set(&mut app, "imposition", json!({"columns": 2, "rows": 2}));
     set(&mut app, "__section", json!("Issues"));
     frame(&mut app);
     assert!(app.ui.dialog.is_some());
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, "Imposition {columns} × {rows}, {sheets} sheets"), "Imposição {columns} × {rows}, {sheets} folha(s)");
 }
 
 // ---------- the General tab ----------
@@ -659,7 +686,8 @@ fn collate_changes_the_drawing_and_the_order() {
     set(&mut app, "copies", json!(2));
     let mut h = harness(app);
     let drawing = |h: &egui_kittest::Harness<'static, VectorcraftApp>| {
-        h.get_all_by_role(egui::accesskit::Role::Image).filter_map(|n| n.accesskit_node().label()).collect::<Vec<_>>()
+        let labels = h.get_all_by_role(egui::accesskit::Role::Image).filter_map(|n| n.accesskit_node().label());
+        labels.filter(|l| l.starts_with("Copies")).collect::<Vec<_>>()
     };
     // Collate is on by default: 1 2 3, 1 2 3.
     assert_eq!(drawing(&h), ["Copies print as 1 2 3, 1 2 3"]);
@@ -915,4 +943,211 @@ fn imposition_disables_position_and_scale_with_a_hint() {
     assert!(h.get_all_by_role_and_label(Role::TextInput, "Scale:").all(|n| !n.accesskit_node().is_disabled()));
     let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
     assert_eq!(crate::i18n::tr(pt, HINT), "Com a imposição, cada casa tem o tamanho da prancheta");
+}
+
+// ---------- the Issues tab, the summary and the buttons ----------
+
+/// An app with `n` artboards `width` × `height` pt and a rectangle, printing through the mock.
+fn sized_app(n: u32, width: u32, height: u32) -> (VectorcraftApp, Jobs) {
+    let jobs = Jobs::default();
+    let services = Services { print: Some(Box::new(MockPrint(jobs.clone()))), ..Default::default() };
+    let mut app = VectorcraftApp::new(Session::new(), services);
+    app.run("file.new", json!({"width": width, "height": height, "artboards": n})).unwrap();
+    app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 50, "height": 40})).unwrap();
+    (app, jobs)
+}
+
+/// The Print dialog of `app` on tab `tab` with `fields` set.
+fn print_harness(mut app: VectorcraftApp, tab: &str, fields: Value) -> PrintHarness {
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "__section", json!(tab));
+    for (k, v) in fields.as_object().into_iter().flatten() {
+        set(&mut app, k, v.clone());
+    }
+    harness(app)
+}
+
+/// What screen readers call the Issues tab.
+fn issues_label(h: &PrintHarness) -> String {
+    h.get_all_by_role(egui::accesskit::Role::Tab).last().and_then(|n| n.accesskit_node().label()).unwrap_or_default()
+}
+
+#[test]
+fn issues_tab_counts_and_offers_fixes() {
+    use egui::accesskit::Role;
+    // A slot asking for page 9 of three: a warning, said in words, with the way to that slot.
+    let (app, _) = app();
+    let mut h = print_harness(app, "Issues", json!({"imposition": {"columns": 2, "rows": 3, "fill": "custom", "pages": [1, 1, 1, 1, 1, 9]}}));
+    assert_eq!(issues_label(&h), "Tab Issues: 1 problem, 6 of 6, selected");
+    assert!(has(&h, "Warning: slot 6 asks for page 9, which doesn't print: it is left empty"), "Warning in words, not colour alone");
+    click_scrolled(&mut h, Role::Button, "Go to slot 6");
+    let d = h.state().ui.dialog.as_ref().unwrap();
+    assert_eq!(d.kind, "printPreview", "Print Preview opens");
+    assert_eq!((d.fields["__selected"].clone(), d.str("__tool"), d.str("__from")), (json!([5]), "impose".into(), "print".into()), "on that slot");
+    // A grid the paper can't hold: an error, and the most that fits.
+    let (app, _) = sized_app(1, 255, 142);
+    let mut h = print_harness(app, "Issues", json!({"media": "a4", "imposition": {"columns": 3, "rows": 6}}));
+    assert_eq!(issues_label(&h), "Tab Issues: 1 problem, 6 of 6, selected");
+    let why =
+        "invalid parameters for `print.preview`: invalid PDF setting: imposition: the grid 3 × 6 of 90 × 50 mm doesn't fit A4: at most 2 × 5 fit";
+    assert!(has(&h, &format!("Error: {why}")), "Error in words, not colour alone");
+    click_scrolled(&mut h, Role::Button, "Use the most that fits");
+    let i = print_field(&h, "imposition");
+    assert_eq!((i["columns"].clone(), i["rows"].clone()), (json!(2), json!(5)), "90 × 50 mm cards on A4");
+    assert_eq!(h.state().ui.dialog.as_ref().unwrap().kind, KIND, "the dialog stays");
+    assert_eq!(issues_label(&h), "Tab Issues: no problems, 6 of 6, selected");
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    for (en, br) in [
+        ("Go to slot {n}", "Ir para a casa {n}"),
+        ("Use the most that fits", "Usar o máximo que cabe"),
+        ("Error: {text}", "Erro: {text}"),
+        ("Warning: {text}", "Aviso: {text}"),
+    ] {
+        assert_eq!(crate::i18n::tr(pt, en), br);
+    }
+}
+
+#[test]
+fn apply_saves_without_closing_and_cancel_discards_the_rest() {
+    use egui::accesskit::Role;
+    let (mut app, jobs) = app();
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    let undo = |h: &PrintHarness| h.state().session.active().unwrap().history.undo.len();
+    let saved = |h: &PrintHarness| h.state().session.active().unwrap().doc.print_setup.clone();
+    let open = |h: &PrintHarness| h.state().ui.dialog.as_ref().map(|d| d.kind.clone());
+    let (before, revision) = (undo(&h), h.state().session.active().unwrap().revision);
+    // Apply with nothing changed keeps nothing: the document isn't touched.
+    h.get_by_role_and_label(Role::Button, "Apply").click();
+    h.run_steps(3);
+    assert_eq!(open(&h).as_deref(), Some(KIND), "Apply doesn't close");
+    assert_eq!((saved(&h), undo(&h), h.state().session.active().unwrap().revision), (None, before, revision));
+    // A change applied is kept with the document as one undo step; the dialog stays.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("copies".into(), json!(2));
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Apply").click();
+    h.run_steps(3);
+    assert_eq!(open(&h).as_deref(), Some(KIND));
+    assert_eq!((saved(&h).unwrap()["copies"].clone(), undo(&h)), (json!(2), before + 1));
+    // Applied again unchanged: no second step.
+    h.get_by_role_and_label(Role::Button, "Apply").click();
+    h.run_steps(3);
+    assert_eq!(undo(&h), before + 1);
+    // Cancel closes and drops what changed after the last Apply.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("copies".into(), json!(3));
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run_steps(3);
+    assert_eq!(open(&h), None);
+    assert_eq!(saved(&h).unwrap()["copies"], 2);
+    assert!(jobs.borrow().is_empty(), "nothing printed");
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, "Apply"), "Aplicar");
+}
+
+#[test]
+fn the_summary_sits_above_the_buttons_and_turns_alert() {
+    use egui::accesskit::Role;
+    let (first, _) = app();
+    let h = print_harness(first, "General", json!({}));
+    let summary = h.get_by_label("3 sheets Letter · Proofer · 1 per sheet · cut marks: no").rect();
+    let button = |label: &str| h.get_by_role_and_label(Role::Button, label).rect();
+    // The buttons in a row under the summary: ?, Print Preview…, the thumbnail's toggle, then
+    // Print, Cancel and Apply.
+    let row = ["Print help", "Print Preview…", "Sheet thumbnail", "Print", "Cancel", "Apply"];
+    for pair in row.windows(2) {
+        assert!(button(pair[0]).center().x < button(pair[1]).center().x, "{} before {}", pair[0], pair[1]);
+    }
+    for label in row {
+        assert!(summary.bottom() <= button(label).top(), "the summary is above {label}");
+    }
+    assert!(h.get_by_role_and_label(Role::Button, "Print help").accesskit_node().is_disabled(), "no print help page to open");
+    // In the alert colour when there is a problem: a slot without its page, art past the paper's
+    // edge, or settings that can't print.
+    let (mut lines, _) = app();
+    let d = |settings: Value| Dialog::new(KIND, settings);
+    let line = |app: &mut VectorcraftApp, settings: Value| {
+        let pv = app.session.execute("print.preview", &json!({ "settings": settings })).map_err(|e| e.to_string());
+        super::print::summary_line(&d(settings), &pv, true)
+    };
+    assert!(!line(&mut lines, json!({})).1);
+    assert!(line(&mut lines, json!({"imposition": {"columns": 2, "rows": 2, "fill": "custom", "pages": [1, 9]}})).1);
+    assert!(line(&mut lines, json!({"scaling": "custom", "scale": {"width": 1000, "height": 1000}})).1);
+    assert!(line(&mut lines, json!({"artboards": "range", "range": "7"})).1);
+    // Print says why, as in Print Preview.
+    let (missing, _) = app();
+    let h = print_harness(missing, "General", json!({"imposition": {"columns": 2, "rows": 2, "fill": "custom", "pages": [1, 9]}}));
+    assert!(h.query_by_role_and_label(Role::Button, "Print anyway (1 problem)").is_some());
+    let (cards, _) = sized_app(1, 255, 142);
+    let h = print_harness(cards, "General", json!({"media": "a4", "imposition": {"columns": 3, "rows": 6}}));
+    assert!(h.get_by_role_and_label(Role::Button, "Doesn't fit the sheet").accesskit_node().is_disabled());
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    for (en, br) in [("Print help", "Ajuda de impressão"), ("Sheet thumbnail", "Miniatura da folha")] {
+        assert_eq!(crate::i18n::tr(pt, en), br);
+    }
+}
+
+#[test]
+fn the_thumbnail_toggle_shows_and_hides_the_sheet() {
+    use egui::accesskit::Role;
+    let art = |h: &PrintHarness| h.ctx.tex_manager().read().allocated().filter(|(_, m)| m.name == super::print_preview::ART_TEXTURE).count();
+    let (app, _) = app();
+    let mut h = print_harness(app, "General", json!({"imposition": {"columns": 2, "rows": 2, "fill": "sequence"}}));
+    h.run_steps(3);
+    // Beside the tabs, the sheet as it prints: the art of every slot (pages 1, 2 and 3), as Print
+    // Preview draws it.
+    assert!(has(&h, "The sheet as it prints"));
+    assert_eq!(art(&h), 3, "one texture per page on the sheet, not slot 1's only");
+    let toggle = |h: &PrintHarness| h.get_by_role_and_label(Role::Button, "Sheet thumbnail").accesskit_node().toggled();
+    assert_eq!(toggle(&h), Some(egui::accesskit::Toggled::True));
+    h.get_by_role_and_label(Role::Button, "Sheet thumbnail").click();
+    h.run_steps(3);
+    assert!(!has(&h, "The sheet as it prints"), "hidden");
+    assert!(!has(&h, "Next page"));
+    assert_eq!(toggle(&h), Some(egui::accesskit::Toggled::False));
+    assert_eq!(print_field(&h, "__thumbnail"), false);
+    h.get_by_role_and_label(Role::Button, "Sheet thumbnail").click();
+    h.run_steps(3);
+    assert!(has(&h, "The sheet as it prints"), "shown again");
+}
+
+#[test]
+fn tab_goes_from_the_tabs_into_the_content_then_the_buttons() {
+    use egui::accesskit::Role;
+    let (app, _) = app();
+    let mut h = print_harness(app, "General", json!({}));
+    h.get_by_role_and_label(Role::Tab, &chosen("General", 1)).focus();
+    h.run_steps(2);
+    // Where each of these first gets the focus, pressing Tab from the tab.
+    let stops = [(Role::ComboBox, "Printer:"), (Role::Button, "Print Preview…"), (Role::Button, "Apply"), (Role::Button, "Next page")];
+    let mut first = [None; 4];
+    for step in 0..80 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        for (k, (role, label)) in stops.iter().enumerate() {
+            if first[k].is_none() && h.query_by_role_and_label(*role, label).is_some_and(|n| n.is_focused()) {
+                first[k] = Some(step);
+            }
+        }
+    }
+    assert_eq!(first[0], Some(0), "the tab's content first, not the sheet beside it: {first:?}");
+    let order: Vec<usize> = first.iter().map(|s| s.expect("every stop is reached")).collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "content, buttons, then the sheet: {order:?}");
+}
+
+#[test]
+fn enter_in_a_field_commits_it_without_printing() {
+    use egui::accesskit::Role;
+    let (app, jobs) = app();
+    let mut h = print_harness(app, "General", json!({}));
+    click_scrolled(&mut h, Role::TextInput, "Number of Copies:");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    h.get_by_role_and_label(Role::TextInput, "Number of Copies:").type_text("4");
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND), "Enter in a field doesn't print");
+    assert_eq!(print_field(&h, "copies"), 4, "it takes the value");
+    assert!(jobs.borrow().is_empty());
 }

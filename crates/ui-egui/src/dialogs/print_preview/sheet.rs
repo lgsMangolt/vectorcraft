@@ -149,6 +149,44 @@ fn draw(
     background: &egui::Response,
     picking: bool,
 ) -> (bool, bool) {
+    paint(app, ui, d, sheet, page, fit, egui::Vec2::ZERO);
+    let to_screen = |x: f64, y: f64| page.min + egui::vec2(x as f32, y as f32) * fit;
+    let cells = sheet["cells"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut clicked = (false, false);
+    // Where each slot is on the screen, with its 0-based index.
+    let mut at: Vec<(usize, egui::Rect)> = vec![];
+    // The art's body and handles (Selection tool, no imposition or tiling).
+    super::place_bar::grips(app, ui, d, sheet, page, fit);
+    if picking {
+        headers(ui, d, cells, page, &to_screen);
+    }
+    let mut drag = Drag::default();
+    for cell in cells {
+        let c = slot(ui, d, cell, &to_screen, picking);
+        clicked = (clicked.0 || c.clicked, clicked.1 || c.secondary);
+        drag = drag.or(c.drag);
+        if let (Some(number), Some(trim)) = (cell["slot"].as_u64(), rect_of(&cell["trim"])) {
+            let r = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1));
+            at.push((usize::try_from(number).unwrap_or(0).saturating_sub(1), r));
+        }
+    }
+    if picking {
+        drag = drag.or(Drag { dragging: background.dragged(), stopped: background.drag_stopped() });
+        let mods = ui.input(|i| i.modifiers);
+        if background.clicked() && !(mods.shift || mods.command || mods.ctrl) {
+            slots::pick(d, vec![], mods);
+        }
+        selection_box(ui, d, &at, drag, mods);
+    }
+    clicked
+}
+
+/// Paint the paper of `sheet` at `page` (`fit` points per pt) and everything it prints, as
+/// `print.preview` lays it out: the art of every slot (or the page's one piece), the imageable area
+/// dashed, the trim without imposition and the cut marks. The art and its trim are drawn moved by
+/// `offset` (the Print dialog's thumbnail while its art is dragged; zero here). Print Preview's sheet
+/// and the Print dialog's thumbnail both draw with this, so they show the same as what prints.
+pub(in crate::dialogs) fn paint(app: &mut VectorcraftApp, ui: &egui::Ui, d: &Dialog, sheet: &Value, page: egui::Rect, fit: f32, offset: egui::Vec2) {
     let t = Tokens::get(ui.ctx());
     let painter = ui.painter().clone();
     painter.rect_filled(page.translate(egui::vec2(2.0, 2.0)), 0.0, egui::Color32::from_black_alpha(60));
@@ -161,7 +199,7 @@ fn draw(
     let (textures, pending) = textures(app, ui.ctx(), &draws, layers, fit);
     for dr in &draws {
         let [a, b, c, dd, e, f] = dr.transform;
-        let at = |x: f64, y: f64| to_screen(a * x + c * y + e, b * x + dd * y + f);
+        let at = |x: f64, y: f64| to_screen(a * x + c * y + e, b * x + dd * y + f) + offset;
         let r = dr.area;
         let corners = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)];
         // A light placeholder while the art's texture is still to come.
@@ -192,7 +230,7 @@ fn draw(
     if cells.is_empty()
         && let Some(trim) = rect_of(&sheet["trim"])
     {
-        let r = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1));
+        let r = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1)).translate(offset);
         clip.rect_stroke(r, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Middle);
     }
     // The cut marks as they print (in Registration: black on the paper); the Cut Marks tool shows
@@ -202,33 +240,6 @@ fn draw(
         let n = |i: usize| m.get(i).and_then(Value::as_f64).unwrap_or(0.0);
         clip.line_segment([to_screen(n(0), n(1)), to_screen(n(2), n(3))], mark);
     }
-    let mut clicked = (false, false);
-    // Where each slot is on the screen, with its 0-based index.
-    let mut at: Vec<(usize, egui::Rect)> = vec![];
-    // The art's body and handles (Selection tool, no imposition or tiling).
-    super::place_bar::grips(app, ui, d, sheet, page, fit);
-    if picking {
-        headers(ui, d, cells, page, &to_screen);
-    }
-    let mut drag = Drag::default();
-    for cell in cells {
-        let c = slot(ui, d, cell, &to_screen, picking);
-        clicked = (clicked.0 || c.clicked, clicked.1 || c.secondary);
-        drag = drag.or(c.drag);
-        if let (Some(number), Some(trim)) = (cell["slot"].as_u64(), rect_of(&cell["trim"])) {
-            let r = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1));
-            at.push((usize::try_from(number).unwrap_or(0).saturating_sub(1), r));
-        }
-    }
-    if picking {
-        drag = drag.or(Drag { dragging: background.dragged(), stopped: background.drag_stopped() });
-        let mods = ui.input(|i| i.modifiers);
-        if background.clicked() && !(mods.shift || mods.command || mods.ctrl) {
-            slots::pick(d, vec![], mods);
-        }
-        selection_box(ui, d, &at, drag, mods);
-    }
-    clicked
 }
 
 /// What a slot or the sheet's background did with the pointer this frame.

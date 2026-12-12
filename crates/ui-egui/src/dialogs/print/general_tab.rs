@@ -1,7 +1,8 @@
 //! The Print dialog's General tab, as CorelDRAW lays it out: Destination (the printer, its settings,
 //! the orientation, print to a file), Print Range (the whole document, the active artboard, or
 //! pages typed in), Copies (how many, how they are collated, in reverse) and the Print style (the
-//! print preset, and Save As… to name the settings as one).
+//! print preset, and Save As… to name the settings as one). The preset editor has no Destination,
+//! and its preset's name where the Print style goes.
 //!
 //! The range is the `artboards` setting seen as three choices: Current Document is `all`, Current
 //! Page is `range` with the active artboard's number, and Pages is `range` with the text typed. The
@@ -12,8 +13,9 @@
 use serde_json::{Value, json};
 use vectorcraft_pdf::{Choice, Orientation, PrintArtboards};
 
+use super::super::form;
 use super::super::save_pdf::{choice, choice_label, flag, get, heading, note, row_with, set};
-use super::{DEFAULT_PRINTER, PDF_FILE, destination, preset_rows_sized};
+use super::{DEFAULT_PRINTER, PDF_FILE, PRESET_KIND, destination, preset_rows_sized};
 use crate::state::Dialog;
 use crate::theme::Tokens;
 use crate::{VectorcraftApp, widgets};
@@ -70,7 +72,8 @@ pub(super) fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::
     );
 }
 
-/// General: Destination (a print only), Print Range, Copies and the Print style (a print only).
+/// General: Destination (a print only), Print Range, Copies and the Print style (a print; the
+/// preset editor has the preset's name there).
 pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>) {
     let printing = d.kind == super::KIND;
     if printing {
@@ -83,9 +86,13 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, 
         group(&mut cols[0], tl!("Print Range"), |ui| range_rows(ui, d, active));
         group(&mut cols[1], tl!("Copies"), |ui| copies_rows(ui, d));
     });
+    ui.add_space(8.0);
     if printing {
-        ui.add_space(8.0);
         preset_rows_sized(app, ui, d, 100.0, 236.0, 84.0);
+    } else if d.kind == PRESET_KIND {
+        row_with(ui, tl!("Preset name:"), 100.0, |ui| {
+            form::text_edit(ui, d, "name", 236.0);
+        });
     }
 }
 
@@ -148,8 +155,12 @@ fn destination_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog,
         }
     });
     row_with(ui, tl!("Orientation:"), LABEL, |ui| orientation_pick(ui, d, pv));
-    // Without a print service the job is a file whatever the box says.
-    ui.add_enabled_ui(service, |ui| flag(ui, d, "toFile", tl!("Print to File"), true));
+    // Without a print service the job is a file whatever the field says: the box says so too.
+    if service {
+        flag(ui, d, "toFile", tl!("Print to File"), true);
+    } else {
+        widgets::check(ui, tl!("Print to File"), true, false);
+    }
 }
 
 /// The printer settings button: a gear drawn here.

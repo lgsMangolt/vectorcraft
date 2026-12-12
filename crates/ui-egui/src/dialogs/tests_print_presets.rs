@@ -163,3 +163,45 @@ fn presets_files_import_and_export() {
     assert!(app.ui.status.contains("print presets"), "{}", app.ui.status);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_preset_editor_has_the_tabs_without_destination() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut app = VectorcraftApp::new(Session::new(), Default::default());
+    app.run("file.new", json!({"width": 200, "height": 100})).unwrap();
+    app.run("ui.printPresetDialog", json!({"preset": DEFAULT_PRESET})).unwrap();
+    let mut fonts = false;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_ui_state(
+        move |ui, app: &mut VectorcraftApp| {
+            if !std::mem::replace(&mut fonts, true) {
+                theme::install_fonts(ui.ctx());
+                return;
+            }
+            super::show(app, ui.ctx());
+        },
+        app,
+    );
+    h.run_steps(3);
+    let has = |h: &egui_kittest::Harness<'static, VectorcraftApp>, label: &str| h.query_all_by_label(label).next().is_some();
+    // The Print dialog's six tabs.
+    assert_eq!(h.get_all_by_role(Role::Tab).count(), 6);
+    // General without the Destination; the preset's name where the Print style would be, under the
+    // range and the copies.
+    for label in ["Destination", "Printer:", "Print to File", "Print style:", "Save As…"] {
+        assert!(!has(&h, label), "{label} is not in the preset editor");
+    }
+    let name = h.get_by_role_and_label(Role::TextInput, "Preset name:");
+    assert_eq!(name.value().as_deref(), Some("Print Preset 1"));
+    assert!(name.rect().top() > h.get_by_label("Copies").rect().bottom(), "below Copies, where the style goes");
+    // Its own buttons: Save Preset and Cancel, not the Print dialog's.
+    assert!(h.query_by_role_and_label(Role::Button, "Save Preset").is_some());
+    for label in ["Apply", "Print help", "Print Preview…"] {
+        assert!(h.query_by_role_and_label(Role::Button, label).is_none(), "no {label}");
+    }
+    // The name belongs to General, as the style does.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Layout"));
+    h.run_steps(3);
+    assert!(!has(&h, "Preset name:"));
+    assert_eq!(kind(h.state()), Some(PRESET_KIND));
+}
