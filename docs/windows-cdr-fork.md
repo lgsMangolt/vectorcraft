@@ -172,6 +172,58 @@ prints exactly like the PDF (FONT.1).
   and isn't offered curves: reopened, it would read the same way.
 - Next: FONT.2, offering similar free fonts in place of the missing ones.
 
+## Print Preview (2026-12-09)
+
+A large window that shows each sheet as it prints, drawn with the real art (PRINT.2). It opens
+from File > Print Preview… (command `ui.printPreview`, with the settings saved in the document)
+and from the Print dialog's Print Preview… button. It sits 24 points in from the app's edges.
+Everything on the sheet comes from `print.preview`: the window lays nothing out itself.
+
+- **Layout.** Top bar: print preset (and Save Preset…), Options… (back to the Print dialog),
+  Print, Zoom and Close. Tools on the left. The sheet in the middle. Below it, the summary line
+  beside Print, and the footer with the sheet tabs, the paper and the printer.
+- **Tools and keys.** Selection (S), Imposition (I), Cut Marks (C) and Zoom (Z); Page Up and
+  Page Down change sheet; Ctrl+Z undoes the last change to the imposition; Ctrl+P prints;
+  Escape closes. The document's shortcuts sleep while the window is open. Zoom: Full Page, Page
+  Width, 10%, 25%, 50%, 100%, 200%, 400% and 800%, or the wheel.
+- **Imposition bar** (Imposition tool): Grid (columns, rows), gaps, Most That Fits
+  (`print.imposition.most`), the fill (one sheet per page, Choose per slot, in sequence), cut
+  marks and Undo. A grid that doesn't fit the paper puts a red band above the sheet (Use C × R,
+  Undo) and turns Print off ("Doesn't fit the sheet"); a slot that asks for a page the document
+  doesn't have makes it "Print anyway (1 problem)". Undo keeps the last 100 `imposition` values
+  of the window and never reaches the document.
+- **Choosing the page of each slot** (fill Choose per slot): click picks a slot, Shift-click the
+  rectangle from the last one, Ctrl-click adds or takes one away, a drag on the sheet draws a box,
+  the C1… and L1… headers pick a column or a row. A button per page of the document ("1 · name")
+  and Select All. Keys: arrows walk (Shift extends), 1-9 put that page in the slots picked,
+  Ctrl+A picks all. A page the document doesn't have is refused with a notice that screen
+  readers announce. Ctrl+Z takes each change back.
+- **Position and size without imposition** (Selection tool, Part 2 of the design): drag the art
+  to move it; eight handles resize (corners keep the proportion, Shift frees it; sides change
+  only width or height); with the focus on a handle the arrows move 1 mm (Shift: 10 mm). The bar
+  has X, Y, Width, Height, the proportion lock, Scale in percent and Position (As in the
+  document, Center on page, Fit to page). It writes the Print dialog's own fields
+  (`placement.x`/`y`, `scaling: custom` with `scale.width`/`height`, `placement.origin: center`,
+  `scaling: fit`). With tiling on nothing drags and the bar is off, with a hint. These edits are
+  not on the window's Undo stack. `print.preview` gives each sheet the art's `placed` box, whole
+  even where it runs off the page, and `sheets[].marks` (the grid's cut marks).
+- **Remembered printer.** The Print dialog remembers the last printer used (the app preference
+  `lastPrinter`, not in the document, not in the Preferences dialog) and opens on it while it is
+  still among the system's printers, else on the system's default. Printing to a PDF file leaves
+  it alone. Print Preview's footer shows it. `prefs.reset` without a category clears it (one
+  category doesn't).
+- **Summary.** One line above Print: sheets (times the copies) and paper, the printer, what each
+  sheet holds ("10 per sheet, one sheet for each page", "page 1 ×8, page 2 ×2", pages in
+  sequence), and whether there are cut marks. A ✓ leads it, or the alert icon when something is
+  wrong.
+- **Automation.** `ui.dialog.set` fills the window's fields as it fills the Print dialog's (the
+  print settings, `imposition.columns`…), plus `__tool` (`select`, `impose`, `marks`, `zoom`),
+  `__zoom` (`page`, `width` or a percentage), `__sheet`, `__selected`, `__anchor`, `__lock`.
+  Close (`ui.dialog.cancel`) goes back to the Print dialog; opened from the menu it keeps the
+  settings with the document (`print.setup`). Print is `ui.dialog.confirm`.
+- Known: the Print dialog's own thumbnail still shows only slot 1 of an imposed sheet (its
+  Summary says so); making it draw every slot with the Print Preview's sheet is PRINT.3.
+
 ## Fork identity and native control (local setup, 2026-11-05)
 
 The desktop and Start menu shortcut named **Fork** uses a separate original generated
