@@ -4,7 +4,8 @@
 //! focus ← and → choose the tab beside it (past either end to the other), Home and End the first
 //! and the last, and the focus goes with them; Tab goes on into the tab's content. Screen readers
 //! hear each tab as "Tab Layout, 4 of 6", and the chosen one as "…, selected". The Issues tab
-//! counts the problems on its label ("⚠ 2 problems", or "No problems"); screen readers hear it
+//! counts the problems on its label ("⚠ 2 problems", or "No problems"; the app's alert icon stands
+//! in for ⚠ when the font lacks it); screen readers hear it
 //! as "Tab Issues: 2 problems, 6 of 6" or "Tab Issues: no problems, 6 of 6".
 
 use serde_json::json;
@@ -101,16 +102,46 @@ fn spoken(tab: &str, issues: usize) -> String {
     }
 }
 
+/// The width of the app's alert icon, drawn on Issues when the font has no ⚠.
+const ICON: f32 = 14.0;
+
+/// The sign before the Issues tab's count: the font's ⚠, or the app's alert icon when the font
+/// lacks it.
+enum Sign {
+    Glyph(std::sync::Arc<egui::Galley>),
+    Icon,
+}
+
+impl Sign {
+    fn width(&self) -> f32 {
+        match self {
+            Self::Glyph(g) => g.size().x,
+            Self::Icon => ICON,
+        }
+    }
+}
+
 /// Tab `i` (`tab`), chosen or not: a box open at the bottom with the accent along its top when
 /// chosen, the hover colour when the pointer is on it.
 fn tab_button(ui: &mut egui::Ui, i: usize, tab: &str, selected: bool, issues: usize) -> egui::Response {
+    let has_glyph = ui.ctx().fonts_mut(|f| f.has_glyph(&font_of(selected), '⚠'));
+    tab_button_with(ui, i, tab, selected, issues, has_glyph)
+}
+
+/// The tab's font: semibold when chosen.
+fn font_of(selected: bool) -> egui::FontId {
+    if selected { theme::semibold(12.5) } else { egui::FontId::proportional(12.5) }
+}
+
+/// [`tab_button`], told whether the font has a ⚠ (`has_glyph`).
+fn tab_button_with(ui: &mut egui::Ui, i: usize, tab: &str, selected: bool, issues: usize, has_glyph: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let (text, alert) = label(tab, issues);
-    let font = if selected { theme::semibold(12.5) } else { egui::FontId::proportional(12.5) };
+    let font = font_of(selected);
     let color = if selected { t.text_strong } else { t.text };
     let galley = ui.painter().layout_no_wrap(text.clone(), font.clone(), color);
-    let sign = alert.then(|| ui.painter().layout_no_wrap("⚠".into(), font, t.warning));
-    let sign_width = sign.as_ref().map_or(0.0, |s| s.size().x + 4.0);
+    let sign = alert.then(|| if has_glyph { Sign::Glyph(ui.painter().layout_no_wrap("⚠".into(), font, t.warning)) } else { Sign::Icon });
+    let sign_width = sign.as_ref().map_or(0.0, |s| s.width() + 4.0);
     let (_, rect) = ui.allocate_space(egui::vec2(galley.size().x + sign_width + 24.0, HEIGHT));
     // Only the chosen tab takes the focus by Tab; the others answer the pointer.
     let sense = if selected { egui::Sense::click() } else { egui::Sense::CLICK };
@@ -129,8 +160,14 @@ fn tab_button(ui: &mut egui::Ui, i: usize, tab: &str, selected: bool, issues: us
     let mut x = rect.left() + 12.0;
     let y = rect.center().y;
     if let Some(sign) = sign {
-        let width = sign.size().x;
-        painter.galley(egui::pos2(x, y - sign.size().y / 2.0), sign, t.warning);
+        let width = sign.width();
+        match sign {
+            Sign::Glyph(g) => painter.galley(egui::pos2(x, y - g.size().y / 2.0), g, t.warning),
+            Sign::Icon => {
+                let room = egui::Rect::from_center_size(egui::pos2(x + ICON / 2.0, y), egui::vec2(ICON, ICON));
+                super::super::print_summary::paint_alert(painter, room, t.warning);
+            }
+        }
         x += width + 4.0;
     }
     let height = galley.size().y;
@@ -148,4 +185,41 @@ fn tab_button(ui: &mut egui::Ui, i: usize, tab: &str, selected: bool, issues: us
     };
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, &name));
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::look_tests::{frame, themed};
+
+    /// The Issues tab with 2 problems, drawn with or without a ⚠ in the font → whether the font's
+    /// ⚠ was drawn, whether the app's alert icon was, and the label's text.
+    fn issues_tab(has_glyph: bool) -> (bool, bool, Vec<String>) {
+        let ctx = themed(theme::Brightness::Dark);
+        let warning = Tokens::get(&ctx).warning;
+        let shapes = frame(&ctx, 0.0, vec![], |ui| {
+            tab_button_with(ui, 5, "Issues", true, 2, has_glyph);
+        });
+        let texts: Vec<String> =
+            shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(t.galley.text().to_string()) } else { None }).collect();
+        let icon = shapes.iter().any(|s| matches!(s, egui::Shape::Path(p) if p.closed && p.points.len() == 3 && p.fill == warning));
+        (texts.iter().any(|t| t == "⚠"), icon, texts)
+    }
+
+    #[test]
+    fn the_issues_tab_draws_the_alert_icon_when_the_font_lacks_the_sign() {
+        let (glyph, icon, texts) = issues_tab(true);
+        assert!(glyph && !icon, "with the glyph: the font's ⚠");
+        assert!(texts.iter().any(|t| t == "2 problems"));
+        let (glyph, icon, texts) = issues_tab(false);
+        assert!(!glyph && icon, "without it: the app's alert icon, in the warning colour");
+        assert!(texts.iter().any(|t| t == "2 problems"), "the same label");
+        // A tab without problems has no sign at all.
+        let ctx = themed(theme::Brightness::Dark);
+        let warning = Tokens::get(&ctx).warning;
+        let shapes = frame(&ctx, 0.0, vec![], |ui| {
+            tab_button_with(ui, 5, "Issues", true, 0, false);
+        });
+        assert!(!shapes.iter().any(|s| matches!(s, egui::Shape::Path(p) if p.fill == warning)));
+    }
 }
