@@ -1486,3 +1486,16 @@ fn the_gap_fields_show_the_gap_without_rounding_it_to_whole_millimetres() {
     assert_eq!(field_of(&h, "V gap:").value().as_deref(), Some("3.46"));
     assert!((imposition(&h)["gapX"].as_f64().unwrap() - mm(2.4)).abs() < 1e-9, "the other gap is untouched");
 }
+
+#[test]
+fn the_top_bar_names_the_print_style_as_the_print_dialog_does() {
+    let (mut app, _) = app(3);
+    app.run("ui.printPreview", json!({})).unwrap();
+    let h = harness(app);
+    for label in ["Print style:", "Save As…"] {
+        assert!(h.query_all_by_label(label).next().is_some(), "{label}");
+    }
+    for label in ["Print Preset:", "Save Preset…"] {
+        assert!(h.query_all_by_label(label).next().is_none(), "{label} is the old name");
+    }
+}

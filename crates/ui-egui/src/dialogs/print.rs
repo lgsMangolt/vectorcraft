@@ -1,11 +1,10 @@
-//! File → Print: the Print dialog. The print preset (and Save Preset…) and the printer (and
-//! Setup…) on top, then CorelDRAW's tabs ([`TABS`], drawn by [`tab_bar`]): General (the copies and
-//! the artboards to print), Color (colour management), Composite (output, the inks of separations,
-//! graphics, printing as a bitmap, overprints and the flattener), Layout (paper, orientation, the
-//! layers, placement, scaling and tiling), Prepress (marks, bleed and the unprintable margin) and
-//! Issues (the pages, the options changed and the warnings). Beside the tab's content a preview of
-//! the printed page: the arrows step through the pages, dragging the art moves its placement on
-//! the paper.
+//! File → Print: the Print dialog. CorelDRAW's tabs ([`TABS`], drawn by [`tab_bar`]): General
+//! ([`general_tab`]: the destination, the range, the copies and the print style), Color (colour
+//! management), Composite (output, the inks of separations, graphics, printing as a bitmap,
+//! overprints and the flattener), Layout (paper, orientation, the layers, placement, scaling and
+//! tiling), Prepress (marks, bleed and the unprintable margin) and Issues (the pages, the options
+//! changed and the warnings). Beside the tab's content a preview of the printed page: the arrows
+//! step through the pages, dragging the art moves its placement on the paper.
 //!
 //! The fields are the print settings (`print.setup`'s; sections are objects such as `marks`) plus
 //! `printer` (a name from `print.printers`, "" the system's default), `toFile` (save the job as a
@@ -16,8 +15,9 @@
 //! preview, the inks and the Issues tab come from `print.preview`: the dialog lays nothing out
 //! itself.
 //!
-//! `preset` names the print preset whose settings were loaded last: setting it (the list, or
-//! `ui.dialog.set`) loads that preset's settings. Save Preset… names the settings as a preset
+//! `preset` names the print preset (the General tab's Print style) whose settings were loaded last:
+//! setting it (the list, or `ui.dialog.set`) loads that preset's settings. Save As… names the
+//! settings as a preset
 //! (`print.presets.save`). The same dialog edits a preset (kind `printPreset`, from Edit → Print
 //! Presets): a `name` instead of the preset and printer, and OK saves the preset.
 
@@ -38,6 +38,7 @@ use crate::theme::Tokens;
 use crate::{VectorcraftApp, widgets};
 use vectorcraft_engine::cmd::printpresets::DEFAULT_PRESET;
 
+mod general_tab;
 mod tab_bar;
 
 pub(super) const KIND: &str = "print";
@@ -311,11 +312,9 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
         row_with(ui, tl!("Preset name:"), TOP_LABEL_WIDTH, |ui| {
             form::text_edit(ui, d, "name", 288.0);
         });
-    } else {
-        preset_rows(app, ui, d);
-        printer_row(app, ui, d);
+        ui.add_space(10.0);
     }
-    ui.add_space(10.0);
+    general_tab::remember(d);
     let preview = preview_of(app, ui.ctx(), &settings(d));
     let has_doc = app.session.active().is_some();
     let shown = current_tab(d);
@@ -341,17 +340,22 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
                 "Layout" => layout(app, ui, d),
                 "Prepress" => prepress(app, ui, d),
                 "Issues" => summary(ui, d, &preview, has_doc),
-                _ => general(ui, d),
+                _ => general_tab::show(app, ui, d, &preview),
             });
         });
     });
     false
 }
 
-/// The Print Preset row ([Default], the saved presets; [Custom] once the settings differ from the
-/// preset's) with Save Preset…, and while Save Preset… asks for a name, the row taking it.
+/// The Print style row ([Default], the saved presets; Custom (not saved) once the settings differ
+/// from the preset's) with Save As…, and while Save As… asks for a name, the row taking it. Print
+/// Preview's top bar has it too.
 pub(super) fn preset_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
-    const CUSTOM: &str = "[Custom]";
+    preset_rows_sized(app, ui, d, TOP_LABEL_WIDTH, 300.0, 96.0);
+}
+
+/// [`preset_rows`] with the width of the label, of the list and of Save As….
+pub(super) fn preset_rows_sized(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, label: f32, list: f32, button: f32) {
     let name = d.str("preset");
     let current = serde_json::from_value::<PrintSettings>(settings(d)).ok();
     let same = current.is_some() && current == app.session.print_preset_settings(&name);
@@ -359,11 +363,11 @@ pub(super) fn preset_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut D
     let mut picked = None;
     let asking = d.fields.contains_key(SAVE_AS);
     let mut ask = false;
-    row_with(ui, tl!("Print Preset:"), TOP_LABEL_WIDTH, |ui| {
+    row_with(ui, tl!("Print style:"), label, |ui| {
         // [Default] is ours (translated); the saved presets are names.
-        let current = if same { name.as_str() } else { tl!(CUSTOM) };
-        picked = super::mixed_dropdown(ui, "print-preset", current, &names, 300.0, |k| k == 0).and_then(|i| names.get(i)).map(|n| n.to_string());
-        let save = ui.add_enabled_ui(!asking, |ui| widgets::flat_button(ui, tl!("Save Preset…"), 96.0)).inner;
+        let current = if same { name.as_str() } else { tl!("Custom (not saved)") };
+        picked = super::mixed_dropdown(ui, "print-preset", current, &names, list, |k| k == 0).and_then(|i| names.get(i)).map(|n| n.to_string());
+        let save = ui.add_enabled_ui(!asking, |ui| widgets::flat_button(ui, tl!("Save As…"), button)).inner;
         ask = save.on_hover_text(tl!("Save these settings as a print preset")).clicked();
     });
     if let Some(n) = picked {
@@ -378,7 +382,7 @@ pub(super) fn preset_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut D
         d.fields.insert(SAVE_AS.into(), json!(app.session.new_print_preset_name()));
     }
     if d.fields.contains_key(SAVE_AS) {
-        row_with(ui, tl!("Save as preset:"), TOP_LABEL_WIDTH, |ui| {
+        row_with(ui, tl!("Save as preset:"), label, |ui| {
             form::text_edit(ui, d, SAVE_AS, 200.0);
             if widgets::flat_button(ui, tl!("Save"), 52.0).clicked()
                 && let Err(e) = save_preset(app, d)
@@ -392,14 +396,6 @@ pub(super) fn preset_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut D
     }
 }
 
-/// What the Printer list offers.
-enum Destination {
-    Printer(String),
-    /// The system's default printer (the web: the browser's print dialog).
-    Default,
-    File,
-}
-
 /// Where the job goes, as the Printer list shows it: PDF File, the default printer or a printer's
 /// name.
 pub(super) fn destination(d: &Dialog) -> String {
@@ -411,55 +407,6 @@ pub(super) fn destination(d: &Dialog) -> String {
     } else {
         printer
     }
-}
-
-/// The Printer row: the system's printers (or its default one), PDF File; Setup….
-fn printer_row(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
-    let printers = d.fields.get("__printers");
-    let names: Vec<String> = printers
-        .and_then(|p| p["printers"].as_array())
-        .map(|a| a.iter().filter_map(|p| p["name"].as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-    let service = printers.and_then(|p| p["service"].as_bool()).unwrap_or(false);
-    let setup = printers.and_then(|p| p["setup"].as_bool()).unwrap_or(false);
-    let mut entries: Vec<Destination> = names.iter().cloned().map(Destination::Printer).collect();
-    if service && names.is_empty() {
-        entries.push(Destination::Default);
-    }
-    entries.push(Destination::File);
-    // The system's printers by their names; the default printer and PDF File are ours.
-    let options: Vec<&str> = entries
-        .iter()
-        .map(|e| match e {
-            Destination::Printer(name) => name.as_str(),
-            Destination::Default => tl!(DEFAULT_PRINTER),
-            Destination::File => tl!(PDF_FILE),
-        })
-        .collect();
-    let current = destination(d);
-    row_with(ui, tl!("Printer:"), TOP_LABEL_WIDTH, |ui| {
-        match widgets::dropdown_names(ui, "print-printer", &current, &options, 300.0).and_then(|i| entries.get(i)) {
-            Some(Destination::Printer(name)) => {
-                d.fields.insert("printer".into(), json!(name));
-                d.fields.insert("toFile".into(), json!(false));
-            }
-            Some(Destination::Default) => {
-                d.fields.insert("printer".into(), json!(""));
-                d.fields.insert("toFile".into(), json!(false));
-            }
-            Some(Destination::File) => {
-                d.fields.insert("toFile".into(), json!(true));
-            }
-            None => {}
-        }
-        let to_file = d.bool("toFile");
-        let tip = if setup { tl!("The system's settings of this printer") } else { tl!("No printer settings to open here") };
-        if ui.add_enabled_ui(setup && !to_file, |ui| widgets::flat_button(ui, tl!("Setup…"), 72.0)).inner.on_hover_text(tip).clicked()
-            && let Err(e) = app.run("print.printerSetup", json!({ "printer": d.str("printer") }))
-        {
-            app.status(e);
-        }
-    });
 }
 
 /// `print.preview` of `settings` (an error when they can't print), cached until they or the
@@ -699,50 +646,15 @@ pub(super) fn issues(pv: &Result<Value, String>, has_doc: bool) -> usize {
     }
 }
 
-/// A whole number at `path` within `range`.
-fn whole(ui: &mut egui::Ui, d: &mut Dialog, path: &str, range: std::ops::RangeInclusive<f64>, enabled: bool) {
-    let v = get(d, path).as_f64().unwrap_or(*range.start());
-    ui.add_enabled_ui(enabled, |ui| {
-        if let Some(x) = widgets::range_field(ui, path, v, range, "", 0, 56.0) {
-            set(d, path, json!(x as u64));
-        }
-    });
-}
-
-/// General: the copies and the artboards to print.
-fn general(ui: &mut egui::Ui, d: &mut Dialog) {
-    row(ui, tl!("Copies:"), |ui| {
-        whole(ui, d, "copies", 1.0..=f64::from(vectorcraft_pdf::MAX_COPIES), true);
-        ui.add_space(12.0);
-        let copies = get(d, "copies").as_u64().unwrap_or(1);
-        flag(ui, d, "collate", tl!("Collate"), copies > 1);
-        flag(ui, d, "reverse", tl!("Reverse Order"), true);
-    });
-    heading(ui, tl!("Artboards"));
-    let artboards = choice::<PrintArtboards>(d, "artboards").unwrap_or(PrintArtboards::All);
-    ui.horizontal(|ui| {
-        for (a, label) in [(PrintArtboards::All, tl!("All")), (PrintArtboards::Range, tl!("Range:"))] {
-            if widgets::radio(ui, label, artboards == a, true) {
-                set(d, "artboards", json!(a.id()));
-            }
-        }
-        let mut range = get(d, "range").as_str().unwrap_or_default().to_string();
-        let edit = egui::TextEdit::singleline(&mut range).align(egui::Align2::LEFT_CENTER).desired_width(140.0).hint_text("1-3, 5");
-        if ui.add_enabled(artboards == PrintArtboards::Range, edit).changed() {
-            set(d, "range", json!(range));
-        }
-    });
-}
-
 /// Layout: the artboards as pages, the paper, its orientation, the layers that print, and where
 /// and how large the art prints (placement, scaling, tiling).
 fn layout(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let unit = app.session.general_unit();
     let artboards = choice::<PrintArtboards>(d, "artboards").unwrap_or(PrintArtboards::All);
     let ignore = artboards == PrintArtboards::Ignore;
-    // Off again, every artboard prints (General chooses a range).
+    // Off again, the range General chose comes back (every artboard when it chose none).
     if widgets::check(ui, tl!("Ignore Artboards (all the art as one page)"), ignore, true) {
-        let to = if ignore { PrintArtboards::All } else { PrintArtboards::Ignore };
+        let to = if ignore { general_tab::restored(d) } else { PrintArtboards::Ignore };
         set(d, "artboards", json!(to.id()));
     }
     flag(ui, d, "skipBlank", tl!("Skip Blank Artboards"), !ignore);

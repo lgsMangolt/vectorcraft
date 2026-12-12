@@ -6510,3 +6510,22 @@ swatch	Yellow Green	Verde-amarelado
 @plural	{n} problem|{n} problems	{n} problema|{n} problemas
 	Tab {name}, {n} of {count}	Aba {name}, {n} de {count}
 	Tab {name}, {n} of {count}, selected	Aba {name}, {n} de {count}, selecionada
+	Destination	Destino
+	Printer settings	Configurações da impressora
+	Print to File	Imprimir em arquivo
+	Print Range	Intervalo de impressão
+	Current Document	Documento atual
+	Current Page	Página atual
+	Pages:	Páginas:
+	Copies	Cópias
+	Number of Copies:	Número de cópias:
+	Print style:	Estilo de impressão:
+	Save As…	Salvar como…
+	Custom (not saved)	Personalizado (não salvo)
+	Printer default ({orientation})	Padrão da impressora ({orientation})
+	Printer default	Padrão da impressora
+	Ignore Artboards is on (Layout tab)	Ignorar pranchetas está ligado (aba Layout)
+	Copies print as 1 2 3, 1 2 3	As cópias saem como 1 2 3, 1 2 3
+	Copies print as 1 1, 2 2, 3 3	As cópias saem como 1 1, 2 2, 3 3
+	Issues: no problems	Problemas: sem problemas
+@plural	Issues: {n} problem|Issues: {n} problems	Problemas: {n} problema|Problemas: {n} problemas

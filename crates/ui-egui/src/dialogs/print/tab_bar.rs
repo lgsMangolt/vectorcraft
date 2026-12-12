@@ -1,10 +1,11 @@
 //! The Print dialog's row of tabs ([`super::TABS`]), on top of the dialog as CorelDRAW has them.
 //!
-//! A click chooses a tab (`__section`). Only the chosen tab is a stop of Tab; while it has the
+//! A click chooses a tab (`__section`) and focuses it. Only the chosen tab is a stop of Tab; while it has the
 //! focus ← and → choose the tab beside it (past either end to the other), Home and End the first
 //! and the last, and the focus goes with them; Tab goes on into the tab's content. Screen readers
 //! hear each tab as "Tab Layout, 4 of 6", and the chosen one as "…, selected". The Issues tab
-//! counts the problems on its label ("⚠ 2 problems", or "No problems").
+//! counts the problems on its label ("⚠ 2 problems", or "No problems"); screen readers hear it
+//! as "Tab Issues: 2 problems, 6 of 6" or "Tab Issues: no problems, 6 of 6".
 
 use serde_json::json;
 
@@ -30,7 +31,9 @@ pub(super) fn show(ui: &mut egui::Ui, d: &mut Dialog, current: &str, issues: usi
         for (i, tab) in TABS.iter().enumerate() {
             let resp = tab_button(ui, i, tab, i == at, issues);
             if resp.clicked() {
+                // The click takes the keyboard along: the arrows work from the tab.
                 chosen = Some(i);
+                keyed = true;
             }
             if i == at && resp.has_focus() {
                 // The arrows choose tabs here; they don't move the focus about the dialog.
@@ -88,6 +91,16 @@ fn label(tab: &str, issues: usize) -> (String, bool) {
     }
 }
 
+/// What screen readers call tab `tab`: its name, and on Issues that it is Issues with the count
+/// (its label alone, "No problems", would hide which tab it is).
+fn spoken(tab: &str, issues: usize) -> String {
+    match (tab, issues) {
+        ("Issues", 0) => tl!("Issues: no problems").to_string(),
+        ("Issues", n) => crate::i18n::tn(n as u64, "Issues: {n} problem", "Issues: {n} problems"),
+        _ => tl!(tab).to_string(),
+    }
+}
+
 /// Tab `i` (`tab`), chosen or not: a box open at the bottom with the accent along its top when
 /// chosen, the hover colour when the pointer is on it.
 fn tab_button(ui: &mut egui::Ui, i: usize, tab: &str, selected: bool, issues: usize) -> egui::Response {
@@ -126,7 +139,8 @@ fn tab_button(ui: &mut egui::Ui, i: usize, tab: &str, selected: bool, issues: us
         painter.rect_stroke(rect.shrink(2.0), 3.0, egui::Stroke::new(2.0, t.accent_strong), egui::StrokeKind::Inside);
     }
     let (n, count) = ((i + 1).to_string(), TABS.len().to_string());
-    let place = [("name", text.as_str()), ("n", n.as_str()), ("count", count.as_str())];
+    let spoken = spoken(tab, issues);
+    let place = [("name", spoken.as_str()), ("n", n.as_str()), ("count", count.as_str())];
     let name = if selected {
         crate::i18n::fmt(tl!("Tab {name}, {n} of {count}, selected"), &place)
     } else {

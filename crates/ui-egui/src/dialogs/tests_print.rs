@@ -162,7 +162,7 @@ fn arrow_keys_move_between_tabs() {
     h.run_steps(3);
     assert_eq!(tab_of(&h), "Issues");
     // The chosen tab's name, here with nothing to warn about.
-    assert!(h.get_by_role_and_label(Role::Tab, &chosen("No problems", 6)).is_focused());
+    assert!(h.get_by_role_and_label(Role::Tab, &chosen("Issues: no problems", 6)).is_focused());
     // Tab leaves the tabs for the tab's content.
     h.key_press(egui::Key::Tab);
     h.run_steps(3);
@@ -179,6 +179,8 @@ fn arrow_keys_move_between_tabs() {
     assert_eq!(crate::i18n::tr(pt, "Prepress"), "Pré-impressão");
     assert_eq!(crate::i18n::trn(pt, 2, "{n} problem", "{n} problems"), "2 problemas");
     assert_eq!(crate::i18n::tr(pt, "No problems"), "Sem problemas");
+    assert_eq!(crate::i18n::tr(pt, "Issues: no problems"), "Problemas: sem problemas");
+    assert_eq!(crate::i18n::trn(pt, 2, "Issues: {n} problem", "Issues: {n} problems"), "Problemas: 2 problemas");
 }
 
 #[test]
@@ -233,10 +235,10 @@ fn old_section_names_still_select_their_tab() {
     for label in ["Size:", "Placement:", "Scaling:", "Print Layers:"] {
         assert!(h.query_all_by_label(label).next().is_some(), "{label} is on Layout");
     }
-    assert!(h.query_all_by_label("Copies:").next().is_none());
+    assert!(h.query_all_by_label("Number of Copies:").next().is_none());
     h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("General"));
     h.run_steps(3);
-    assert!(h.query_all_by_label("Copies:").next().is_some());
+    assert!(h.query_all_by_label("Number of Copies:").next().is_some());
     assert!(h.query_all_by_label("Size:").next().is_none());
     // And Done keeps the mark the script set.
     let app = h.state_mut();
@@ -260,11 +262,11 @@ fn the_issues_tab_counts_the_problems_on_its_label() {
     let label = |h: &egui_kittest::Harness<'static, VectorcraftApp>| {
         h.get_all_by_role(Role::Tab).last().and_then(|n| n.accesskit_node().label()).unwrap_or_default()
     };
-    assert_eq!(label(&h), "Tab 2 problems, 6 of 6");
+    assert_eq!(label(&h), "Tab Issues: 2 problems, 6 of 6");
     // Settings that can't print are one problem.
     h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("copies".into(), json!(0));
     h.run_steps(3);
-    assert_eq!(label(&h), "Tab 1 problem, 6 of 6");
+    assert_eq!(label(&h), "Tab Issues: 1 problem, 6 of 6");
     // The sign before the count is a glyph the interface's fonts draw.
     let has = h.ctx.fonts_mut(|f| f.characters(&egui::FontFamily::Proportional).contains_key(&'⚠'));
     assert!(has, "the fonts draw ⚠");
@@ -508,4 +510,267 @@ fn an_imposed_preview_says_it_shows_slot_one_and_cannot_be_dragged() {
     set(&mut app, "__section", json!("Issues"));
     frame(&mut app);
     assert!(app.ui.dialog.is_some());
+}
+
+// ---------- the General tab ----------
+
+/// The text of the node labelled `label`, as a combo box shows it.
+fn value_of(h: &egui_kittest::Harness<'static, VectorcraftApp>, label: &str) -> String {
+    h.query_all_by_label(label).filter_map(|n| n.accesskit_node().value()).next().unwrap_or_default()
+}
+
+/// A mock whose printers have system settings to open.
+struct WithSetup(Jobs);
+
+impl PrintService for WithSetup {
+    fn printers(&mut self) -> Vec<Printer> {
+        MockPrint(self.0.clone()).printers()
+    }
+
+    fn print(&mut self, job: &PrintJob) -> Result<String, String> {
+        MockPrint(self.0.clone()).print(job)
+    }
+
+    fn has_setup(&self) -> bool {
+        true
+    }
+}
+
+fn has(h: &egui_kittest::Harness<'static, VectorcraftApp>, label: &str) -> bool {
+    h.query_all_by_label(label).next().is_some()
+}
+
+#[test]
+fn general_shows_destination_range_copies_and_style() {
+    let (mut app, _) = app();
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    for label in [
+        "Destination",
+        "Printer:",
+        "Orientation:",
+        "Print to File",
+        "Print Range",
+        "Current Document",
+        "Current Page",
+        "Pages:",
+        "Copies",
+        "Number of Copies:",
+        "Collate",
+        "Reverse Order",
+        "Print style:",
+        "Save As…",
+    ] {
+        assert!(has(&h, label), "General has {label}");
+    }
+    // What the engine can't tell is left out; so is the old preset row's name, and the gear when
+    // there is nothing to open.
+    for label in ["Status:", "Location:", "Comment:", "Print as Bitmap", "Print Preset:", "Save Preset…", "Printer settings"] {
+        assert!(!has(&h, label), "{label} is not on General");
+    }
+    assert_eq!(value_of(&h, "Printer:"), "Proofer", "the system's default printer");
+    assert_eq!(value_of(&h, "Print style:"), "[Default]");
+    // The settings differ from the style: Custom (not saved).
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("copies".into(), json!(4));
+    h.run_steps(3);
+    assert_eq!(value_of(&h, "Print style:"), "Custom (not saved)");
+    // Print to File shows PDF File as the destination.
+    h.get_by_label("Print to File").click();
+    h.run_steps(3);
+    assert!(h.state().ui.dialog.as_ref().unwrap().bool("toFile"));
+    assert_eq!(value_of(&h, "Printer:"), "PDF File");
+    // The printer and the style are General's only: another tab has neither.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Layout"));
+    h.run_steps(3);
+    for label in ["Printer:", "Print style:", "Number of Copies:"] {
+        assert!(!has(&h, label), "{label} is not on Layout");
+    }
+    // The gear shows with printer settings to open, and opens them.
+    let jobs = Jobs::default();
+    let services = Services { print: Some(Box::new(WithSetup(jobs))), ..Default::default() };
+    let mut app = VectorcraftApp::new(Session::new(), services);
+    app.run("file.new", json!({"width": 120, "height": 90})).unwrap();
+    app.run("file.print", json!({})).unwrap();
+    let h = harness(app);
+    assert!(has(&h, "Printer settings"), "the gear");
+    // Brazilian Portuguese.
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    for (en, br) in [
+        ("Print style:", "Estilo de impressão:"),
+        ("Save As…", "Salvar como…"),
+        ("Custom (not saved)", "Personalizado (não salvo)"),
+        ("Destination", "Destino"),
+        ("Print Range", "Intervalo de impressão"),
+        ("Current Document", "Documento atual"),
+        ("Current Page", "Página atual"),
+        ("Pages:", "Páginas:"),
+        ("Number of Copies:", "Número de cópias:"),
+        ("Print to File", "Imprimir em arquivo"),
+        ("Printer settings", "Configurações da impressora"),
+    ] {
+        assert_eq!(crate::i18n::tr(pt, en), br);
+    }
+}
+
+#[test]
+fn current_page_prints_the_active_artboard() {
+    let (mut app, jobs) = app();
+    crate::panels::artboards::select(&mut app, 1);
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    let field = |h: &egui_kittest::Harness<'static, VectorcraftApp>, k: &str| h.state().ui.dialog.as_ref().unwrap().fields[k].clone();
+    let radio = |h: &egui_kittest::Harness<'static, VectorcraftApp>, label: &str| {
+        h.get_by_role_and_label(egui::accesskit::Role::RadioButton, label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    assert!(radio(&h, "Current Document"), "it opens on All");
+    assert_eq!(field(&h, "artboards"), "all");
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Current Page").click();
+    h.run_steps(3);
+    assert_eq!((field(&h, "artboards"), field(&h, "range")), (json!("range"), json!("2")), "the active artboard, 1-based");
+    assert!(radio(&h, "Current Page"));
+    // Pages takes a range of its own.
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Pages:").click();
+    h.run_steps(3);
+    assert!(radio(&h, "Pages:"), "Pages stays chosen though its text is the active page");
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("range".into(), json!("1, 3"));
+    h.run_steps(3);
+    assert!(radio(&h, "Pages:"));
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Current Page").click();
+    h.run_steps(3);
+    assert_eq!(field(&h, "range"), "2");
+    // Print sends that one artboard.
+    let app = h.state_mut();
+    super::confirm(app).unwrap();
+    assert_eq!(pages(&jobs.borrow()[0].2), 1);
+    assert_eq!(app.session.active().unwrap().doc.print_setup.as_ref().unwrap()["range"], "2");
+}
+
+/// The widths of the pages in a job.
+fn page_shapes(pdf: &[u8]) -> Vec<bool> {
+    vectorcraft_pdf::info(pdf, None).unwrap().pages.iter().map(|p| p.width > p.height).collect()
+}
+
+#[test]
+fn collate_changes_the_drawing_and_the_order() {
+    let (mut app, jobs) = app();
+    // Artboard 2 is portrait: the order shows in which pages are turned.
+    app.run("artboard.setProps", json!({"index": 1, "width": 90, "height": 120})).unwrap();
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "copies", json!(2));
+    let mut h = harness(app);
+    let drawing = |h: &egui_kittest::Harness<'static, VectorcraftApp>| {
+        h.get_all_by_role(egui::accesskit::Role::Image).filter_map(|n| n.accesskit_node().label()).collect::<Vec<_>>()
+    };
+    // Collate is on by default: 1 2 3, 1 2 3.
+    assert_eq!(drawing(&h), ["Copies print as 1 2 3, 1 2 3"]);
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("collate".into(), json!(false));
+    h.run_steps(3);
+    assert_eq!(drawing(&h), ["Copies print as 1 1, 2 2, 3 3"], "the drawing follows Collate");
+    // The order the printer gets: landscape, portrait, landscape per copy.
+    let app = h.state_mut();
+    super::confirm(app).unwrap();
+    assert_eq!(page_shapes(&jobs.borrow()[0].2), [true, true, false, false, true, true], "1 1, 2 2, 3 3");
+    app.run("file.print", json!({})).unwrap();
+    set(app, "copies", json!(2));
+    set(app, "collate", json!(true));
+    super::confirm(app).unwrap();
+    assert_eq!(page_shapes(&jobs.borrow()[1].2), [true, false, true, true, false, true], "1 2 3, 1 2 3");
+}
+
+#[test]
+fn orientation_says_printer_default_with_auto_rotate() {
+    fn fields<'a>(h: &'a mut egui_kittest::Harness<'static, VectorcraftApp>) -> &'a mut Dialog {
+        h.state_mut().ui.dialog.as_mut().unwrap()
+    }
+    let (mut app, _) = app();
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    // Auto-Rotate is on: the printer's default, and the page's way.
+    assert_eq!(fields(&mut h).fields["autoRotate"], true);
+    assert_eq!(value_of(&h, "Orientation:"), "Printer default (Landscape)");
+    // Off, it says the orientation set.
+    fields(&mut h).fields.insert("autoRotate".into(), json!(false));
+    fields(&mut h).fields.insert("orientation".into(), json!("landscape"));
+    h.run_steps(3);
+    assert_eq!(value_of(&h, "Orientation:"), "Landscape");
+    fields(&mut h).fields.insert("orientation".into(), json!("portrait"));
+    h.run_steps(3);
+    assert_eq!(value_of(&h, "Orientation:"), "Portrait");
+    // Picking Printer default turns Auto-Rotate on again.
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Orientation:").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Printer default").click();
+    h.run_steps(3);
+    assert_eq!(fields(&mut h).fields["autoRotate"], true);
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, "Printer default ({orientation})"), "Padrão da impressora ({orientation})");
+}
+
+#[test]
+fn ignore_artboards_keeps_the_range_and_general_says_so() {
+    let (mut app, _) = app();
+    crate::panels::artboards::select(&mut app, 2);
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "artboards", json!("range"));
+    set(&mut app, "range", json!("1, 3"));
+    let mut h = harness(app);
+    let field = |h: &egui_kittest::Harness<'static, VectorcraftApp>, k: &str| h.state().ui.dialog.as_ref().unwrap().fields[k].clone();
+    let radios = |h: &egui_kittest::Harness<'static, VectorcraftApp>| {
+        h.get_all_by_role(egui::accesskit::Role::RadioButton)
+            .map(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(radios(&h), [false, false, true], "Pages");
+    // Ignore Artboards (Layout) on...
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Layout"));
+    h.run_steps(3);
+    h.get_by_label("Ignore Artboards (all the art as one page)").click();
+    h.run_steps(3);
+    assert_eq!(field(&h, "artboards"), "ignore");
+    // ...General doesn't take a range: the radios say so instead of all standing unselected.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("General"));
+    h.run_steps(3);
+    assert!(has(&h, "Ignore Artboards is on (Layout tab)"));
+    for n in h.get_all_by_role(egui::accesskit::Role::RadioButton) {
+        assert!(n.accesskit_node().is_disabled(), "the range doesn't apply");
+    }
+    // ...off again, the range comes back as it was.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Layout"));
+    h.run_steps(3);
+    h.get_by_label("Ignore Artboards (all the art as one page)").click();
+    h.run_steps(3);
+    assert_eq!((field(&h, "artboards"), field(&h, "range")), (json!("range"), json!("1, 3")));
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("General"));
+    h.run_steps(3);
+    assert!(!has(&h, "Ignore Artboards is on (Layout tab)"));
+    assert_eq!(radios(&h), [false, false, true]);
+    // From All it goes back to All.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("artboards".into(), json!("all"));
+    h.run_steps(3);
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("artboards".into(), json!("ignore"));
+    h.run_steps(3);
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Layout"));
+    h.run_steps(3);
+    h.get_by_label("Ignore Artboards (all the art as one page)").click();
+    h.run_steps(3);
+    assert_eq!(field(&h, "artboards"), "all");
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, "Ignore Artboards is on (Layout tab)"), "Ignorar pranchetas está ligado (aba Layout)");
+}
+
+#[test]
+fn a_click_on_a_tab_moves_the_focus_to_it() {
+    use egui::accesskit::Role;
+    let (mut app, _) = app();
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    h.get_by_role_and_label(Role::Tab, "Tab Layout, 4 of 6").click();
+    h.run_steps(4);
+    assert_eq!(tab_of(&h), "Layout");
+    assert!(h.get_by_role_and_label(Role::Tab, &chosen("Layout", 4)).is_focused(), "the click focused the tab");
+    // So the arrows work right after the click.
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(tab_of(&h), "Prepress");
+    assert!(h.get_by_role_and_label(Role::Tab, &chosen("Prepress", 5)).is_focused());
 }
