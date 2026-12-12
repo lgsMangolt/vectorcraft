@@ -6419,6 +6419,7 @@ swatch	Yellow Green	Verde-amarelado
 	Curves for Missing Fonts	Curvas nas fontes ausentes
 	All as Curves	Tudo em curvas
 	PDF With Missing Fonts	PDF com fontes ausentes
+	Last Printer	Última impressora
 	Ask	Perguntar
 	Reopen with Missing Fonts as Curves	Reabrir com fontes ausentes em curvas
 @msgplural	Text in {n} missing font is now curves|Text in {n} missing fonts is now curves	O texto de {n} fonte ausente agora está em curvas|O texto de {n} fontes ausentes agora está em curvas

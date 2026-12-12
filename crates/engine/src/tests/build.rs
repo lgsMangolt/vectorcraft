@@ -3692,6 +3692,18 @@ fn image_trace_saved_presets_persist_with_the_preferences() {
     assert_eq!(t.execute("prefs.get", &json!({})).unwrap()["prefs"]["tracePresets"][0]["name"], "Keep");
 }
 
+/// Resetting all preferences forgets the printer the Print dialog remembered; resetting one
+/// category leaves it.
+#[test]
+fn prefs_reset_clears_the_last_printer() {
+    let mut s = session();
+    s.execute("prefs.set", &json!({"key": "lastPrinter", "value": "Office"})).unwrap();
+    s.execute("prefs.reset", &json!({"category": "General"})).unwrap();
+    assert_eq!(s.prefs.last_printer, "Office");
+    s.execute("prefs.reset", &json!({})).unwrap();
+    assert_eq!(s.prefs.last_printer, "");
+}
+
 /// A preset or name that isn't a string is an error, and changes no saved preset.
 #[test]
 fn image_trace_presets_reject_names_that_are_not_strings() {

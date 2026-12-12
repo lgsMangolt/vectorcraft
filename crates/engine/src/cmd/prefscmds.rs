@@ -548,11 +548,15 @@ impl Prefs {
         refused
     }
 
-    /// Values of one category (`None` = all) reset to defaults.
+    /// Values of one category (`None` = all) reset to defaults. Resetting all also clears the
+    /// ones the app remembers that no category shows (the Print dialog's last printer).
     pub fn reset(&mut self, category: Option<&str>) {
         let d = Prefs::default().to_json();
         let mut obj = self.to_json();
-        for sp in PREF_SPECS.iter().filter(|s| !s.category.is_empty() && category.is_none_or(|c| c.eq_ignore_ascii_case(s.category))) {
+        for sp in PREF_SPECS.iter().filter(|s| match category {
+            None => true,
+            Some(c) => c.eq_ignore_ascii_case(s.category),
+        }) {
             obj[sp.key] = d[sp.key].clone();
         }
         if category.is_none() {
