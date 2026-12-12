@@ -301,18 +301,18 @@ fn sheet_zoom_steps_are_monotonic() {
     let (mut app, _) = app(3);
     app.run("ui.printPreview", json!({})).unwrap();
     dialog_set(&mut app, "media", json!("a4"));
-    dialog_set(&mut app, "__zoom", json!("50"));
+    dialog_set(&mut app, "__zoom", json!("10"));
     let ctx = context();
     let page =
         |ctx: &egui::Context| ctx.data(|m| m.get_temp::<egui::Rect>(egui::Id::unique(super::print_preview::PAGE_RECT))).expect("the sheet is drawn");
     let zoom = |app: &mut VectorcraftApp| dialog(app).str("__zoom");
     frame_on(&ctx, &mut app, vec![]);
     frame_on(&ctx, &mut app, vec![]);
-    // 50% is the smallest here: the sheet sits in the middle of the room.
+    // 10% is the smallest: the sheet sits in the middle of the room.
     let mid = page(&ctx).center();
     // Each notch in shows the sheet larger, through every level, until the largest.
     let mut seen = vec![(zoom(&mut app), page(&ctx).width())];
-    for _ in 0..6 {
+    for _ in 0..10 {
         frame_on(&ctx, &mut app, wheel(mid, true));
         frame_on(&ctx, &mut app, vec![]);
         let now = (zoom(&mut app), page(&ctx).width());
@@ -323,9 +323,9 @@ fn sheet_zoom_steps_are_monotonic() {
         seen.push(now);
     }
     assert!(seen.len() >= 4, "the levels: {seen:?}");
-    // And each notch out smaller, back to 50%.
+    // And each notch out smaller, back to 10%.
     let top = seen.len();
-    for _ in 0..6 {
+    for _ in 0..10 {
         frame_on(&ctx, &mut app, wheel(mid, false));
         frame_on(&ctx, &mut app, vec![]);
         let now = (zoom(&mut app), page(&ctx).width());
@@ -336,7 +336,7 @@ fn sheet_zoom_steps_are_monotonic() {
         seen.push(now);
     }
     assert_eq!(seen.len(), 2 * top - 1, "down through the same levels: {seen:?}");
-    assert_eq!(zoom(&mut app), "50");
+    assert_eq!(zoom(&mut app), "10");
     // The Zoom tool's click zooms in from Full Page.
     dialog_set(&mut app, "__zoom", json!("page"));
     dialog_set(&mut app, "__tool", json!("zoom"));
@@ -972,9 +972,10 @@ fn place_harness(n: u32) -> Harness {
     app_harness(app)
 }
 
-/// The first sheet's art as `print.preview` puts it: `[x0, y0, x1, y1]` in points on the page.
+/// The first sheet's art as `print.preview` puts it (`placed`, whole even off the page):
+/// `[x0, y0, x1, y1]` in points on the page.
 fn art_box(h: &mut Harness) -> [f64; 4] {
-    let trim = preview_of(h)["sheets"][0]["trim"].clone();
+    let trim = preview_of(h)["sheets"][0]["placed"].clone();
     std::array::from_fn(|i| trim[i].as_f64().unwrap())
 }
 
@@ -1146,7 +1147,7 @@ fn the_property_bar_edits_the_same_fields() {
     for (label, text) in [("Width:", "-5"), ("Height:", "0"), ("Scale:", "99999"), ("X:", "abc"), ("Y:", "1e9")] {
         type_into(&mut h, label, text);
         engine_takes_them(&mut h);
-        assert!(preview_of(&mut h)["sheets"][0]["trim"].is_array(), "{label} {text}");
+        assert!(preview_of(&mut h)["sheets"][0]["placed"].is_array(), "{label} {text}");
     }
     // Position: fit, centre, as in the document.
     h.get_by_label("Position").click();
@@ -1253,4 +1254,55 @@ fn the_art_and_its_handles_work_from_the_keyboard() {
     assert!(grown[2] - grown[0] > moved[2] - moved[0], "the corner grew the art");
     near(grown[0], moved[0], "from its opposite corner");
     h.check_accessibility();
+}
+
+#[test]
+fn with_all_the_art_a_drag_past_the_page_edge_follows_the_pointer() {
+    let mut h = place_harness(3);
+    dialog_set(h.state_mut(), "artboards", json!("ignore"));
+    h.run_steps(3);
+    let before = art_box(&mut h);
+    let fit = f64::from(fit_of(&mut h));
+    let y = (before[1] + before[3]) / 2.0;
+    let from = on_screen(&mut h, (before[0] + before[2]) / 2.0, y);
+    // Far enough left that the art crosses the paper's edge.
+    let by = -(before[0] * fit + 30.0) as f32;
+    drag_between(&mut h, from, from + egui::vec2(by, 0.0), false);
+    let after = art_box(&mut h);
+    near(after[0] - before[0], f64::from(by) / fit, "the art went as far as the pointer");
+    assert!(after[0] < 0.0, "part of it is off the page: {after:?}");
+    near(field_f64(&h, "placement.x"), before[0] + f64::from(by) / fit, "placement.x is the pointer's delta");
+    // Dragged again from where it is, by a little: it moves by that little, not by a runaway.
+    let from = on_screen(&mut h, (after[0] + after[2]) / 2.0, y);
+    drag_between(&mut h, from, from + egui::vec2(-20.0, 0.0), false);
+    let again = art_box(&mut h);
+    near(again[0] - after[0], -20.0 / fit, "a small drag moves a little");
+    // The bar shows the whole art, so a width typed keeps the ratio of the real one.
+    let w = again[2] - again[0];
+    type_into(&mut h, "Width:", "40");
+    near(art_box(&mut h)[2] - art_box(&mut h)[0], 40.0 * 72.0 / 25.4, "width");
+    assert!(w > 0.0);
+}
+
+#[test]
+fn with_transverse_the_side_handles_change_the_axis_they_show() {
+    let mut h = place_harness(3);
+    dialog_set(h.state_mut(), "transverse", json!(true));
+    h.run_steps(3);
+    let before = art_box(&mut h);
+    let side = on_screen(&mut h, before[2], (before[1] + before[3]) / 2.0);
+    drag_between(&mut h, side, side + egui::vec2(20.0, 0.0), false);
+    let after = art_box(&mut h);
+    assert!(after[2] - after[0] > before[2] - before[0] + 1.0, "wider on the page: {before:?} {after:?}");
+    near(after[3] - after[1], before[3] - before[1], "not taller");
+    assert!(field_f64(&h, "scale.height") > 101.0, "the page's width is the art's height: {}", field_f64(&h, "scale.height"));
+    near(field_f64(&h, "scale.width"), 100.0, "scale.width is untouched");
+    engine_takes_them(&mut h);
+    // The bar's unlocked Width does the same.
+    h.get_by_label("Keep proportions").click();
+    h.run_steps(2);
+    let (sw, sh) = (field_f64(&h, "scale.width"), field_f64(&h, "scale.height"));
+    type_into(&mut h, "Width:", "80");
+    near(field_f64(&h, "scale.width"), sw, "Width leaves scale.width");
+    assert!((field_f64(&h, "scale.height") - sh).abs() > 1.0, "and changes scale.height");
 }

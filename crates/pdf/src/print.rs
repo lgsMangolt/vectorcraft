@@ -112,6 +112,9 @@ pub struct PageSummary {
     pub area: [f64; 4],
     /// The artboard (trim box) on the page, `[x0, y0, x1, y1]`: with imposition, the whole grid.
     pub trim: [f64; 4],
+    /// The artboard (trim box) where it is placed, `[x0, y0, x1, y1]` on the page, whole: `trim` is
+    /// cut to the page, this is not, so it says where art that runs off the page really is.
+    pub placed: [f64; 4],
     /// With imposition, the grid's slots across then down.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<CellSummary>,
@@ -358,6 +361,10 @@ pub fn preview(doc: &Document, set: &PrintSettings) -> Result<PrintPreview, PdfE
                 transform: (l.view * l.place).as_coeffs(),
                 area: [l.area.x0, l.area.y0, l.area.x1, l.area.y1],
                 trim: [l.page_trim.x0, l.page_trim.y0, l.page_trim.x1, l.page_trim.y1],
+                placed: {
+                    let p = l.view.transform_rect_bbox(l.trim);
+                    [p.x0, p.y0, p.x1, p.y1]
+                },
                 cells: l
                     .cells
                     .iter()

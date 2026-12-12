@@ -12,7 +12,7 @@
 //! **What they write.** The fields the Print dialog has: `placement.x` and `y` with the origin at
 //! the top left once the art is touched by hand, `scaling: custom` with `scale.width` and `height`,
 //! `placement.origin: center` to centre it and `scaling: fit` to fit it. The window lays nothing
-//! out: the art's rectangle comes from `print.preview` (the engine's transform of the artboard),
+//! out: the art's rectangle comes from `print.preview` (its `placed` box, whole when the art runs off the page),
 //! and an edit changes the fields, asks the engine again and moves the placement by what is still
 //! missing ([`print::move_placement`], the Print dialog's own), so a size change keeps the corner
 //! it is anchored on whatever the bleed and marks do. A drag measures from where it began, so
@@ -79,8 +79,11 @@ pub(super) struct Art {
     pub y0: f64,
     pub x1: f64,
     pub y1: f64,
+    /// The scale (percent) along the page's width and height.
     pub sx: f64,
     pub sy: f64,
+    /// The page is turned a quarter: its width is the art's height (`scale.height`).
+    pub turned: bool,
 }
 
 impl Art {
@@ -99,36 +102,19 @@ fn sheet_of<'a>(d: &Dialog, pv: &'a Result<Value, String>) -> Option<&'a Value> 
     sheets.get((d.f64(SHEET, 0.0).max(0.0) as usize).min(sheets.len().checked_sub(1)?))
 }
 
-/// The art of `sheet` where `print.preview` puts it: the engine's transform of the artboard's
-/// rectangle, so the box is whole when part of it is off the page (the engine's own `trim` is cut
-/// to the page); the engine's `trim` when the sheet isn't one artboard. `None` when the art has no
-/// size or the numbers aren't finite.
-pub(super) fn art_of(app: &VectorcraftApp, sheet: &Value) -> Option<Art> {
+/// The art of `sheet` where `print.preview` puts it: the engine's `placed` box, whole when part of
+/// it is off the page (its `trim` is cut to the page, and is the page when the art is wholly off).
+/// With the page turned a quarter (Transverse) the page's width is the art's height, so the scales
+/// are kept per page axis and `turned` says to swap them back for the fields. `None` when the art
+/// has no size or the numbers aren't finite.
+pub(super) fn art_of(sheet: &Value) -> Option<Art> {
     let n = |k: &str, i: usize| sheet[k].get(i).and_then(Value::as_f64);
-    let (sx, sy) = (n("scale", 0)?, n("scale", 1)?);
-    let board = sheet["artboard"]
-        .as_u64()
-        .and_then(|i| usize::try_from(i).ok())
-        .and_then(|i| app.session.active().and_then(|st| st.doc.artboards.get(i)).map(|a| a.rect));
-    let (x0, y0, x1, y1) = match (board, [0, 1, 2, 3, 4, 5].map(|i| n("transform", i))) {
-        (Some(r), [Some(a), Some(b), Some(c), Some(dd), Some(e), Some(f)]) => {
-            let at = |x: f64, y: f64| (a * x + c * y + e, b * x + dd * y + f);
-            let p = [at(r.x0, r.y0), at(r.x1, r.y0), at(r.x1, r.y1), at(r.x0, r.y1)];
-            let (xs, ys) = (p.map(|p| p.0), p.map(|p| p.1));
-            (
-                xs.into_iter().fold(f64::INFINITY, f64::min),
-                ys.into_iter().fold(f64::INFINITY, f64::min),
-                xs.into_iter().fold(f64::NEG_INFINITY, f64::max),
-                ys.into_iter().fold(f64::NEG_INFINITY, f64::max),
-            )
-        }
-        _ => {
-            let r = rect_of(&sheet["trim"])?;
-            (r.x0, r.y0, r.x1, r.y1)
-        }
-    };
-    let art = Art { x0, y0, x1, y1, sx, sy };
-    let sound = [x0, y0, x1, y1, sx, sy].iter().all(|v| v.is_finite()) && art.w() > 1e-6 && art.h() > 1e-6 && sx > 0.0 && sy > 0.0;
+    let r = rect_of(&sheet["placed"])?;
+    let turned = n("transform", 1)?.abs() > n("transform", 0)?.abs();
+    let (fw, fh) = (n("scale", 0)?, n("scale", 1)?);
+    let (sx, sy) = if turned { (fh, fw) } else { (fw, fh) };
+    let art = Art { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, sx, sy, turned };
+    let sound = [r.x0, r.y0, r.x1, r.y1, sx, sy].iter().all(|v| v.is_finite()) && art.w() > 1e-6 && art.h() > 1e-6 && sx > 0.0 && sy > 0.0;
     sound.then_some(art)
 }
 
@@ -154,7 +140,10 @@ impl Grip {
 /// across and down it) to be at `at` on the page (points) when it is done.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Want {
+    /// The new scale (percent) along the page's width and height.
     pub scale: Option<(f64, f64)>,
+    /// The page is turned a quarter: the page's width is `scale.height`.
+    pub turned: bool,
     pub anchor: (f64, f64),
     pub at: (f64, f64),
 }
@@ -181,12 +170,12 @@ pub(super) fn resized(start: &Art, grip: Grip, (dx, dy): (f64, f64), free: bool)
     let (fx, fy) = (if grip.hx == 0 { 1.0 } else { fx }, if grip.hy == 0 { 1.0 } else { fy });
     // The side not being dragged stays put: the left and the top for a middle handle.
     let anchor = (if grip.hx < 0 { 1.0 } else { 0.0 }, if grip.hy < 0 { 1.0 } else { 0.0 });
-    Some(Want { scale: Some((start.sx * fx, start.sy * fy)), anchor, at: (start.x0 + anchor.0 * w, start.y0 + anchor.1 * h) })
+    Some(Want { scale: Some((start.sx * fx, start.sy * fy)), turned: start.turned, anchor, at: (start.x0 + anchor.0 * w, start.y0 + anchor.1 * h) })
 }
 
 /// Dragging the art itself by `(dx, dy)` points.
 pub(super) fn moved(start: &Art, (dx, dy): (f64, f64)) -> Option<Want> {
-    (dx.is_finite() && dy.is_finite()).then_some(Want { scale: None, anchor: (0.0, 0.0), at: (start.x0 + dx, start.y0 + dy) })
+    (dx.is_finite() && dy.is_finite()).then_some(Want { scale: None, turned: start.turned, anchor: (0.0, 0.0), at: (start.x0 + dx, start.y0 + dy) })
 }
 
 /// The fields an edit touches, to put back when the engine can't lay the result out.
@@ -211,7 +200,7 @@ impl Saved {
 /// The sheet and art `print.preview` gives for the fields now.
 fn laid_out(app: &mut VectorcraftApp, ctx: &egui::Context, d: &Dialog) -> Option<(std::sync::Arc<Result<Value, String>>, Art)> {
     let pv = print::preview_of(app, ctx, &print::settings(d));
-    let art = sheet_of(d, &pv).and_then(|s| art_of(app, s))?;
+    let art = sheet_of(d, &pv).and_then(art_of)?;
     Some((pv, art))
 }
 
@@ -226,8 +215,10 @@ pub(super) fn apply(app: &mut VectorcraftApp, ctx: &egui::Context, d: &mut Dialo
     {
         let r = |v: f64| (v.clamp(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) * 1000.0).round() / 1000.0;
         set(d, "scaling", json!(PrintScaling::Custom.id()));
-        set(d, "scale.width", json!(r(sx)));
-        set(d, "scale.height", json!(r(sy)));
+        // The page's axes are the art's, swapped when the page is turned.
+        let (fw, fh) = if want.turned { (sy, sx) } else { (sx, sy) };
+        set(d, "scale.width", json!(r(fw)));
+        set(d, "scale.height", json!(r(fh)));
     }
     // The pages a tiling tool placed move by their own origin, which move_placement knows.
     let placed = get(d, PLACED).as_bool() == Some(true);
@@ -281,10 +272,10 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) 
     }
     let ctx = ui.ctx().clone();
     let pv = print::preview_of(app, &ctx, &print::settings(d));
-    let art = sheet_of(d, &pv).and_then(|s| art_of(app, s));
+    let art = sheet_of(d, &pv).and_then(art_of);
     let on = mode == Mode::Free && art.is_some();
     // Something to show while it is off.
-    let now = art.unwrap_or(Art { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, sx: 100.0, sy: 100.0 });
+    let now = art.unwrap_or(Art { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, sx: 100.0, sy: 100.0, turned: false });
     ui.horizontal_wrapped(|ui| {
         impose_bar::row_title(ui, tl!("Art"));
         ui.add_enabled_ui(on, |ui| {
@@ -292,20 +283,20 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) 
             let to_pt = |v: f64| Unit::Millimeters.to_pt(v);
             let big = 100_000.0;
             if let Some(v) = mm_field(ui, "x", tl!("X:"), mm(now.x0), -big..=big) {
-                apply(app, &ctx, d, Want { scale: None, anchor: (0.0, 0.0), at: (to_pt(v), now.y0) });
+                apply(app, &ctx, d, Want { scale: None, turned: now.turned, anchor: (0.0, 0.0), at: (to_pt(v), now.y0) });
             }
             if let Some(v) = mm_field(ui, "y", tl!("Y:"), mm(now.y0), -big..=big) {
-                apply(app, &ctx, d, Want { scale: None, anchor: (0.0, 0.0), at: (now.x0, to_pt(v)) });
+                apply(app, &ctx, d, Want { scale: None, turned: now.turned, anchor: (0.0, 0.0), at: (now.x0, to_pt(v)) });
             }
             if let Some(v) = mm_field(ui, "width", tl!("Width:"), mm(now.w()), 0.01..=big) {
                 let k = to_pt(v) / now.w();
                 let scale = if locked(d) { (now.sx * k, now.sy * k) } else { (now.sx * k, now.sy) };
-                apply(app, &ctx, d, Want { scale: Some(clamped(now, scale)), anchor: (0.0, 0.0), at: (now.x0, now.y0) });
+                apply(app, &ctx, d, Want { scale: Some(clamped(now, scale)), turned: now.turned, anchor: (0.0, 0.0), at: (now.x0, now.y0) });
             }
             if let Some(v) = mm_field(ui, "height", tl!("Height:"), mm(now.h()), 0.01..=big) {
                 let k = to_pt(v) / now.h();
                 let scale = if locked(d) { (now.sx * k, now.sy * k) } else { (now.sx, now.sy * k) };
-                apply(app, &ctx, d, Want { scale: Some(clamped(now, scale)), anchor: (0.0, 0.0), at: (now.x0, now.y0) });
+                apply(app, &ctx, d, Want { scale: Some(clamped(now, scale)), turned: now.turned, anchor: (0.0, 0.0), at: (now.x0, now.y0) });
             }
             lock_button(ui, d);
             ui.add_space(6.0);
@@ -315,7 +306,7 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) 
                 && v.is_finite()
                 && (v - shown).abs() > 0.004
             {
-                apply(app, &ctx, d, Want { scale: Some((v, v)), anchor: (0.0, 0.0), at: (now.x0, now.y0) });
+                apply(app, &ctx, d, Want { scale: Some((v, v)), turned: now.turned, anchor: (0.0, 0.0), at: (now.x0, now.y0) });
             }
             ui.label(egui::RichText::new("%").color(Tokens::get(&ctx).text_dim));
             ui.add_space(6.0);
@@ -401,7 +392,7 @@ pub(super) fn grips(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog,
     if mode(d) != Mode::Free || !(fit.is_finite() && fit > 0.0) {
         return;
     }
-    let Some(art) = art_of(app, sheet) else { return };
+    let Some(art) = art_of(sheet) else { return };
     let t = Tokens::get(ui.ctx());
     let at = |x: f64, y: f64| page.min + egui::vec2(x as f32, y as f32) * fit;
     let rect = egui::Rect::from_min_max(at(art.x0, art.y0), at(art.x1, art.y1));

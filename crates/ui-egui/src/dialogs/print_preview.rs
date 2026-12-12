@@ -77,10 +77,19 @@ const TOOLS: [(&str, &str, egui::Key, &str); 4] = [
     ("zoom", "Zoom", egui::Key::Z, "tool-zoom"),
 ];
 
-/// The zooms the list and the wheel step through: field value and name. `__zoom` also takes any
-/// other percentage from [`MIN_ZOOM`] to [`MAX_ZOOM`] (`"25"`), which the wheel steps from.
-const ZOOMS: [(&str, &str); 7] =
-    [("page", "Full Page"), ("width", "Page Width"), ("50", "50%"), ("100", "100%"), ("200", "200%"), ("400", "400%"), ("800", "800%")];
+/// The zooms the list, the wheel and the Zoom tool step through: field value and name. `__zoom` also
+/// takes any other percentage from [`MIN_ZOOM`] to [`MAX_ZOOM`] (`"75"`), which they step from.
+const ZOOMS: [(&str, &str); 9] = [
+    ("page", "Full Page"),
+    ("width", "Page Width"),
+    ("10", "10%"),
+    ("25", "25%"),
+    ("50", "50%"),
+    ("100", "100%"),
+    ("200", "200%"),
+    ("400", "400%"),
+    ("800", "800%"),
+];
 /// The smallest and largest zoom (percent).
 const MIN_ZOOM: f32 = 10.0;
 const MAX_ZOOM: f32 = 800.0;

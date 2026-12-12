@@ -53,6 +53,26 @@ fn pages_place_the_artboard_on_the_trim_box() {
 }
 
 #[test]
+fn placed_is_the_artboard_whole_when_part_of_it_is_off_the_page() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 300, "height": 200})).unwrap();
+    // Centred and on the page, `trim` and `placed` are the same box.
+    let p = first_sheet(&mut s, json!({"autoRotate": false, "orientation": "portrait"}));
+    assert_eq!(p["placed"], p["trim"]);
+    // Pushed past the left edge: `trim` is cut to the page, `placed` is where the art really is.
+    let p = first_sheet(&mut s, json!({"autoRotate": false, "orientation": "portrait", "placement": {"origin": "topLeft", "x": -100, "y": 20}}));
+    assert_eq!(p["placed"], json!([-100.0, 20.0, 200.0, 220.0]));
+    assert_eq!(p["trim"], json!([0.0, 20.0, 200.0, 220.0]));
+    // Wholly off the page: `trim` falls back to the page, `placed` still says where it is.
+    let p = first_sheet(&mut s, json!({"autoRotate": false, "orientation": "portrait", "placement": {"origin": "topLeft", "x": -500, "y": 0}}));
+    assert_eq!(p["placed"], json!([-500.0, 0.0, -200.0, 200.0]));
+    // Turned (transverse): the box is the art's turned one on the page.
+    let p = first_sheet(&mut s, json!({"autoRotate": false, "orientation": "portrait", "transverse": true}));
+    let w = p["placed"][2].as_f64().unwrap() - p["placed"][0].as_f64().unwrap();
+    assert_eq!(w, 200.0, "the page's width is the art's height");
+}
+
+#[test]
 fn a_print_preset_lays_out_its_settings_with_settings_over_them() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 300, "height": 200, "artboards": 4})).unwrap();
