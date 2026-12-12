@@ -1,8 +1,8 @@
 //! File → Print: the Print dialog. CorelDRAW's tabs ([`TABS`], drawn by [`tab_bar`]): General
 //! ([`general_tab`]: the destination, the range, the copies and the print style), Color (colour
 //! management), Composite (output, the inks of separations, graphics, printing as a bitmap,
-//! overprints and the flattener), Layout (paper, orientation, the layers, placement, scaling and
-//! tiling), Prepress (marks, bleed and the unprintable margin) and Issues (the pages, the options
+//! overprints and the flattener), Layout ([`layout_tab`]: paper, orientation, the layers, placement, scaling,
+//! tiling and the Imposition grid), Prepress (marks, bleed and the unprintable margin) and Issues (the pages, the options
 //! changed and the warnings). Beside the tab's content a preview of the printed page: the arrows
 //! step through the pages, dragging the art moves its placement on the paper.
 //!
@@ -31,7 +31,7 @@ use vectorcraft_pdf::{
     PrintSettings,
 };
 
-use super::save_pdf::{TOP_LABEL_WIDTH, choice, flag, get, heading, length, note, number, pick, row, row_with, set, text};
+use super::save_pdf::{TOP_LABEL_WIDTH, choice, flag, get, heading, length, note, number, pick, row, row_with, set};
 use super::{DialogSpec, form};
 use crate::state::Dialog;
 use crate::theme::Tokens;
@@ -39,6 +39,7 @@ use crate::{VectorcraftApp, widgets};
 use vectorcraft_engine::cmd::printpresets::DEFAULT_PRESET;
 
 mod general_tab;
+mod layout_tab;
 mod tab_bar;
 
 pub(super) const KIND: &str = "print";
@@ -337,7 +338,7 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
             egui::ScrollArea::vertical().id_salt(("print", tab)).max_height(380.0).auto_shrink([false, false]).show(ui, |ui| match tab {
                 "Color" => color(ui, d),
                 "Composite" => composite(app, ui, d, &preview),
-                "Layout" => layout(app, ui, d),
+                "Layout" => layout_tab::show(app, ui, d),
                 "Prepress" => prepress(app, ui, d),
                 "Issues" => summary(ui, d, &preview, has_doc),
                 _ => general_tab::show(app, ui, d, &preview),
@@ -643,88 +644,6 @@ pub(super) fn issues(pv: &Result<Value, String>, has_doc: bool) -> usize {
         Ok(v) => v["warnings"].as_array().map_or(0, Vec::len),
         Err(_) if has_doc => 1,
         Err(_) => 0,
-    }
-}
-
-/// Layout: the artboards as pages, the paper, its orientation, the layers that print, and where
-/// and how large the art prints (placement, scaling, tiling).
-fn layout(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
-    let unit = app.session.general_unit();
-    let artboards = choice::<PrintArtboards>(d, "artboards").unwrap_or(PrintArtboards::All);
-    let ignore = artboards == PrintArtboards::Ignore;
-    // Off again, the range General chose comes back (every artboard when it chose none).
-    if widgets::check(ui, tl!("Ignore Artboards (all the art as one page)"), ignore, true) {
-        let to = if ignore { general_tab::restored(d) } else { PrintArtboards::Ignore };
-        set(d, "artboards", json!(to.id()));
-    }
-    flag(ui, d, "skipBlank", tl!("Skip Blank Artboards"), !ignore);
-    heading(ui, tl!("Media"));
-    row(ui, tl!("Size:"), |ui| {
-        pick::<Media>(ui, d, "media", 160.0, |_| true);
-    });
-    // A paper size shows its size; Custom takes one.
-    let media = choice::<Media>(d, "media").unwrap_or_default();
-    row(ui, tl!("Width:"), |ui| match media.size() {
-        Some((w, h)) => {
-            ui.add_enabled_ui(false, |ui| widgets::num_field(ui, "print-media-w", Some(w), unit, 80.0));
-            ui.label(tl!("Height:"));
-            ui.add_enabled_ui(false, |ui| widgets::num_field(ui, "print-media-h", Some(h), unit, 80.0));
-        }
-        None => {
-            length(ui, d, "width", unit, true);
-            ui.label(tl!("Height:"));
-            length(ui, d, "height", unit, true);
-        }
-    });
-    heading(ui, tl!("Orientation"));
-    flag(ui, d, "autoRotate", tl!("Auto-Rotate (turn the paper to each artboard)"), true);
-    let auto = get(d, "autoRotate").as_bool() == Some(true);
-    row(ui, tl!("Orientation:"), |ui| {
-        ui.add_enabled_ui(!auto, |ui| pick::<Orientation>(ui, d, "orientation", 160.0, |_| true));
-    });
-    flag(ui, d, "transverse", tl!("Transverse (the page a quarter turn on the paper)"), true);
-    heading(ui, tl!("Options"));
-    row(ui, tl!("Print Layers:"), |ui| {
-        pick::<PrintLayers>(ui, d, "printLayers", 220.0, |_| true);
-    });
-    let scaling = choice::<PrintScaling>(d, "scaling").unwrap_or(PrintScaling::None);
-    let tiles = scaling.tiles();
-    let placed = get(d, PLACED).as_bool() == Some(true);
-    row(ui, tl!("Placement:"), |ui| {
-        ui.add_enabled_ui(!tiles && !placed, |ui| {
-            let origin = choice::<Origin>(d, "placement.origin").unwrap_or_default();
-            let current = Origin::ALL.iter().position(|o| *o == origin).unwrap_or(4);
-            if let Some(o) = widgets::reference_point(ui, current).and_then(|i| Origin::ALL.get(i)) {
-                set(d, "placement.origin", json!(o.id()));
-            }
-            ui.label("X:");
-            length(ui, d, "placement.x", unit, true);
-            ui.label("Y:");
-            length(ui, d, "placement.y", unit, true);
-        });
-    });
-    if placed {
-        row(ui, "", |ui| {
-            note(ui, tl!("The Print Tiling tool placed the pages."));
-            if widgets::flat_button(ui, tl!("Reset"), 56.0).on_hover_text(tl!("Place the pages with the placement again")).clicked() {
-                set(d, PLACED, json!(false));
-            }
-        });
-    }
-    row(ui, tl!("Scaling:"), |ui| {
-        pick::<PrintScaling>(ui, d, "scaling", 180.0, |_| true);
-    });
-    row(ui, tl!("Scale:"), |ui| {
-        let on = scaling == PrintScaling::Custom || tiles;
-        ui.label(tl!("W:"));
-        number(ui, d, "scale.width", "%", on);
-        ui.label(tl!("H:"));
-        number(ui, d, "scale.height", "%", on);
-    });
-    row(ui, tl!("Overlap:"), |ui| length(ui, d, "overlap", unit, tiles));
-    row(ui, tl!("Tile Range:"), |ui| text(ui, d, "tileRange", tiles));
-    if tiles {
-        note(ui, tl!("Tiles are numbered across, then down; leave the range empty for every tile."));
     }
 }
 

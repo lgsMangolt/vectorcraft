@@ -774,3 +774,145 @@ fn a_click_on_a_tab_moves_the_focus_to_it() {
     assert_eq!(tab_of(&h), "Prepress");
     assert!(h.get_by_role_and_label(Role::Tab, &chosen("Prepress", 5)).is_focused());
 }
+
+// ---------- the Layout tab ----------
+
+type PrintHarness = egui_kittest::Harness<'static, VectorcraftApp>;
+
+/// The Print dialog on the Layout tab, with `imposition` in its fields when it isn't null.
+fn layout_harness(imposition: Value) -> PrintHarness {
+    let (mut app, _) = app();
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "__section", json!("Layout"));
+    if !imposition.is_null() {
+        set(&mut app, "imposition", imposition);
+    }
+    harness(app)
+}
+
+fn print_field(h: &PrintHarness, k: &str) -> Value {
+    h.state().ui.dialog.as_ref().unwrap().fields.get(k).cloned().unwrap_or(Value::Null)
+}
+
+/// Scrolls the tab to the node `label` and clicks it.
+fn click_scrolled(h: &mut PrintHarness, role: egui::accesskit::Role, label: &str) {
+    h.get_by_role_and_label(role, label).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(role, label).click();
+    h.run_steps(3);
+}
+
+/// Types `text` into the number field `label` and commits it by leaving the field (Enter would
+/// press the dialog's Print).
+fn type_in(h: &mut PrintHarness, label: &str, text: &str) {
+    click_scrolled(h, egui::accesskit::Role::TextInput, label);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).type_text(text);
+    h.run_steps(1);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+}
+
+#[test]
+fn layout_sets_the_same_imposition_fields_as_the_preview() {
+    use egui::accesskit::Role;
+    let mut h = layout_harness(Value::Null);
+    for label in ["Imposition", "Columns:", "Rows:", "H gap:", "V gap:", "Pages:", "Edit in Print Preview…", "Same settings as Print Preview"] {
+        assert!(has(&h, label), "Layout has {label}");
+    }
+    // A 1 × 1 grid is no imposition: no field, and the gaps wait for a grid.
+    assert_eq!(print_field(&h, "imposition"), Value::Null);
+    assert!(h.get_by_role_and_label(Role::TextInput, "H gap:").accesskit_node().is_disabled());
+    // The grid, like the preview's bar: whole numbers within 1–50.
+    type_in(&mut h, "Columns:", "3");
+    type_in(&mut h, "Rows:", "2");
+    let i = print_field(&h, "imposition");
+    assert_eq!((i["columns"].clone(), i["rows"].clone()), (json!(3), json!(2)));
+    type_in(&mut h, "Rows:", "99");
+    assert_eq!(print_field(&h, "imposition")["rows"], 50);
+    type_in(&mut h, "Rows:", "2");
+    // The gaps are millimetres to a hundredth kept in points, 0–50 mm.
+    type_in(&mut h, "H gap:", "2.5");
+    let pt = print_field(&h, "imposition")["gapX"].as_f64().unwrap();
+    assert!((pt - vectorcraft_doc::Unit::Millimeters.to_pt(2.5)).abs() < 1e-9, "{pt}");
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "H gap:").value().as_deref(), Some("2.5"));
+    type_in(&mut h, "V gap:", "80");
+    assert!((print_field(&h, "imposition")["gapY"].as_f64().unwrap() - vectorcraft_pdf::MAX_GAP).abs() < 1e-9);
+    // The page mode is the fill.
+    assert_eq!(value_of(&h, "Pages:"), "One sheet per page");
+    click_scrolled(&mut h, Role::ComboBox, "Pages:");
+    h.get_by_label_contains("In sequence").click();
+    h.run_steps(3);
+    assert_eq!(print_field(&h, "imposition")["fill"], "sequence");
+    assert_eq!(value_of(&h, "Pages:"), "In sequence");
+    // The preview reads the same settings.
+    let before = print_field(&h, "imposition");
+    click_scrolled(&mut h, Role::Button, "Edit in Print Preview…");
+    assert_eq!(h.state().ui.dialog.as_ref().unwrap().kind, "printPreview");
+    assert_eq!(print_field(&h, "imposition"), before);
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Columns:").value().as_deref(), Some("3"));
+    // 1 × 1 turns the imposition off, as in the preview.
+    let mut h = layout_harness(json!({"columns": 2, "rows": 1}));
+    type_in(&mut h, "Columns:", "1");
+    assert_eq!(print_field(&h, "imposition"), Value::Null);
+    // Brazilian Portuguese.
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    for (en, br) in [
+        ("Imposition", "Imposição"),
+        ("Edit in Print Preview…", "Editar na Visualizar impressão…"),
+        ("Same settings as Print Preview", "É a mesma configuração da Visualizar impressão"),
+        ("One sheet per page", "Uma folha por página"),
+        ("Choose per slot", "Escolher por casa"),
+        ("In sequence", "Em sequência"),
+    ] {
+        assert_eq!(crate::i18n::tr(pt, en), br);
+    }
+}
+
+#[test]
+fn edit_in_print_preview_opens_it_on_the_imposition_tool() {
+    // Imposition off: the preview opens on Selection by itself, the button asks for Imposition.
+    let mut h = layout_harness(Value::Null);
+    click_scrolled(&mut h, egui::accesskit::Role::Button, "Edit in Print Preview…");
+    let d = h.state().ui.dialog.as_ref().unwrap();
+    assert_eq!((d.kind.as_str(), d.str("__tool")), ("printPreview", "impose".to_string()));
+    assert_eq!(d.str("__from"), "print", "Close comes back to the Print dialog");
+    // The Print dialog's settings carry over.
+    let mut h = layout_harness(json!({"columns": 2, "rows": 2, "fill": "custom"}));
+    click_scrolled(&mut h, egui::accesskit::Role::Button, "Edit in Print Preview…");
+    assert_eq!(print_field(&h, "imposition")["fill"], "custom");
+    assert_eq!(print_field(&h, "__tool"), "impose");
+}
+
+#[test]
+fn imposition_disables_position_and_scale_with_a_hint() {
+    use egui::accesskit::Role;
+    const HINT: &str = "With imposition, each slot is the size of the artboard";
+    let disabled = |h: &PrintHarness| {
+        (
+            h.get_by_role_and_label(Role::ComboBox, "Scaling:").accesskit_node().is_disabled(),
+            h.get_all_by_role_and_label(Role::TextInput, "Scale:").all(|n| n.accesskit_node().is_disabled()),
+        )
+    };
+    let h = layout_harness(Value::Null);
+    assert!(!has(&h, HINT));
+    assert_eq!(disabled(&h), (false, true), "the scale waits for Custom scaling");
+    let mut h = layout_harness(json!({"columns": 2, "rows": 1}));
+    assert!(has(&h, HINT));
+    assert_eq!(disabled(&h), (true, true));
+    // Placement's X and Y are disabled too, and Custom scaling doesn't enable the scale.
+    let x = |h: &PrintHarness| h.get_all_by_role_and_label(Role::TextInput, "Placement:").all(|n| n.accesskit_node().is_disabled());
+    assert!(x(&h));
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("scaling".into(), json!("custom"));
+    h.run_steps(3);
+    assert!(h.get_all_by_role_and_label(Role::TextInput, "Scale:").all(|n| n.accesskit_node().is_disabled()));
+    // Off again, they come back.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.remove("imposition");
+    h.run_steps(3);
+    assert!(!has(&h, HINT));
+    assert!(!x(&h));
+    assert!(h.get_all_by_role_and_label(Role::TextInput, "Scale:").all(|n| !n.accesskit_node().is_disabled()));
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, HINT), "Com a imposição, cada casa tem o tamanho da prancheta");
+}

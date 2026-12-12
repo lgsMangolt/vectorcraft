@@ -58,7 +58,7 @@ fn range_of(d: &Dialog, active: usize) -> Range {
 }
 
 /// A titled box.
-fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     let t = Tokens::get(ui.ctx());
     egui::Frame::NONE.stroke(egui::Stroke::new(1.0, t.border)).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::same(8)).show(
         ui,

@@ -6529,3 +6529,8 @@ swatch	Yellow Green	Verde-amarelado
 	Copies print as 1 1, 2 2, 3 3	As cópias saem como 1 1, 2 2, 3 3
 	Issues: no problems	Problemas: sem problemas
 @plural	Issues: {n} problem|Issues: {n} problems	Problemas: {n} problema|Problemas: {n} problemas
+	Edit in Print Preview…	Editar na Visualizar impressão…
+	Same settings as Print Preview	É a mesma configuração da Visualizar impressão
+	The page of each slot is chosen in Print Preview.	A página de cada casa só se escolhe na Visualizar impressão.
+	With imposition, each slot is the size of the artboard	Com a imposição, cada casa tem o tamanho da prancheta
+	Opens Print Preview with the Imposition tool	Abre a Visualizar impressão com a ferramenta Imposição

@@ -40,7 +40,7 @@
 //! grid's cut marks (`print.preview`'s `marks`); registration marks, colour bars and page
 //! information are named in a note beside the summary line: they print, undrawn.
 
-mod impose_bar;
+pub(super) mod impose_bar;
 mod place_bar;
 mod sheet;
 mod slots;
@@ -121,6 +121,12 @@ pub fn open_from_menu(app: &mut VectorcraftApp) -> Result<Value, String> {
 /// they are; Close goes back to it.
 pub(super) fn open_from_print(d: &mut Dialog) {
     open_from(d, "print");
+}
+
+/// The Print dialog's Edit in Print Preview…: as [`open_from_print`], with the Imposition tool.
+pub(super) fn open_imposition_from_print(d: &mut Dialog) {
+    open_from(d, "print");
+    d.fields.insert(TOOL.into(), json!("impose"));
 }
 
 fn open_from(d: &mut Dialog, from: &str) {

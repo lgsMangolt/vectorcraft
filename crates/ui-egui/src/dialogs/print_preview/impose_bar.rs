@@ -108,15 +108,15 @@ fn alert_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 }
 
 /// The imposition the dialog holds: its `imposition` field, else the default grid (1 × 1).
-pub(super) fn current(d: &Dialog) -> Imposition {
+pub(in crate::dialogs) fn current(d: &Dialog) -> Imposition {
     d.fields.get("imposition").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
 /// The decimals the gap fields show and take (millimetres): a gap of 2.4 mm reads 2.4, not 2.
-const GAP_DECIMALS: usize = 2;
+pub(in crate::dialogs) const GAP_DECIMALS: usize = 2;
 
 /// A gap of `pt` points as the gap fields show it: millimetres to [`GAP_DECIMALS`] places.
-pub(super) fn gap_mm(pt: f64) -> f64 {
+pub(in crate::dialogs) fn gap_mm(pt: f64) -> f64 {
     let scale = 10f64.powi(GAP_DECIMALS as i32);
     (Unit::Millimeters.from_pt(pt) * scale).round() / scale
 }
@@ -131,7 +131,7 @@ fn drag_key() -> egui::Id {
 /// grid that is off and stays off (a gap on a 1 × 1 grid) changes nothing and keeps nothing. The
 /// values of one scrub (a drag on a number's label) are one entry: the first keeps what it
 /// replaces. Returns whether it changed.
-pub(super) fn edit(ctx: &egui::Context, d: &mut Dialog, f: impl FnOnce(&mut Imposition)) -> bool {
+pub(in crate::dialogs) fn edit(ctx: &egui::Context, d: &mut Dialog, f: impl FnOnce(&mut Imposition)) -> bool {
     let was = current(d);
     let mut now = was.clone();
     f(&mut now);
