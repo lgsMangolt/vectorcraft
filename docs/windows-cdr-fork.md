@@ -179,7 +179,7 @@ from File > Print Preview… (command `ui.printPreview`, with the settings saved
 and from the Print dialog's Print Preview… button. It sits 24 points in from the app's edges.
 Everything on the sheet comes from `print.preview`: the window lays nothing out itself.
 
-- **Layout.** Top bar: print preset (and Save Preset…), Options… (back to the Print dialog),
+- **Layout.** Top bar: print preset (and Save As…), Options… (back to the Print dialog),
   Print, Zoom and Close. Tools on the left. The sheet in the middle. Below it, the summary line
   beside Print, and the footer with the sheet tabs, the paper and the printer.
 - **Tools and keys.** Selection (S), Imposition (I), Cut Marks (C) and Zoom (Z); Page Up and
@@ -188,9 +188,9 @@ Everything on the sheet comes from `print.preview`: the window lays nothing out 
   Width, 10%, 25%, 50%, 100%, 200%, 400% and 800%, or the wheel.
 - **Imposition bar** (Imposition tool): Grid row with columns, rows, the H and V gaps (mm to a
   hundredth: 2.4 mm shows 2.4), a Cut marks checkbox (`imposition.cutMarks`, on by default,
-  disabled on a 1 × 1 grid) and Most That Fits (`print.imposition.most`); Pages row with the fill (one
-  sheet per page, Choose per slot, in sequence) and Undo. A grid that doesn't fit the paper puts a red band above the sheet (Use C × R,
-  Undo) and turns Print off ("Doesn't fit the sheet"); a slot that asks for a page the document
+  disabled on a 1 × 1 grid) and Most That Fits (`print.imposition.most`); Pages row with the fill
+  (one sheet per page, Choose per slot, in sequence) and Undo. A grid that doesn't fit the paper
+  puts a red band above the sheet (Use C × R, Undo) and turns Print off ("Doesn't fit the sheet"); a slot that asks for a page the document
   doesn't have makes it "Print anyway (1 problem)". Undo keeps the last 100 `imposition` values
   of the window (the bar's changes, the slots' pages, and a print preset that changed the
   imposition) and never reaches the document.

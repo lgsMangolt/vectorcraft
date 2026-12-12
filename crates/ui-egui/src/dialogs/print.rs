@@ -12,15 +12,15 @@
 //! PDF instead) and UI-only `__` keys, so agents fill the dialog with `ui.dialog.set`: `__section`
 //! names the tab shown, and the sections of the dialog before the tabs still name the tab their
 //! options went to ([`tab_of`]); `__sheet` is the sheet the thumbnail shows (0-based) and
-//! `__thumbnail` false hides it; `__artboards` (the range choice Ignore Artboards
-//! replaced), `__pagesText` (the pages typed while Current Page is chosen) and `__pages` (Pages,
-//! not Current Page, is the choice) keep the General tab's range choices. Print (OK, `ui.dialog.confirm`) keeps the settings with the document
-//! (`print.setup`) and prints them (`file.print`); Apply (`apply: true`, then confirm) only keeps
-//! them and the dialog stays open; Done (`discard: true`, then confirm: automation only, the
-//! dialog has no Done button any more) keeps them and closes; Cancel keeps nothing more. Keeping
-//! settings the document already has changes nothing (no Undo step). Enter in a field takes the
-//! field's value only; Enter on no control is Print. The thumbnail, the inks and the Issues tab
-//! come from `print.preview`: the dialog lays nothing out itself.
+//! `__thumbnail` false hides it; `__artboards` (the range choice Ignore Artboards replaced),
+//! `__pagesText` (the pages typed while Current Page is chosen) and `__pages` (Pages, not Current
+//! Page, is the choice) keep the General tab's range choices. Print (OK, `ui.dialog.confirm`) keeps
+//! the settings with the document (`print.setup`) and prints them (`file.print`); Apply (`apply:
+//! true`, then confirm) only keeps them and the dialog stays open; Done (`discard: true`, then
+//! confirm: automation only, the dialog has no Done button any more) keeps them and closes; Cancel
+//! keeps nothing more. Keeping settings the document already has changes nothing (no Undo step).
+//! Enter in a field takes the field's value only; Enter on no control is Print. The thumbnail, the
+//! inks and the Issues tab come from `print.preview`: the dialog lays nothing out itself.
 //!
 //! `preset` names the print preset (the General tab's Print style) whose settings were loaded last:
 //! setting it (the list, or `ui.dialog.set`) loads that preset's settings. Save As… names the

@@ -1,5 +1,5 @@
 //! Print Preview (Visualizar impressão): a large window over the app, 24 points in from its edges,
-//! showing each sheet as it prints. On top the print preset (and Save Preset…), Options… (back to
+//! showing each sheet as it prints. On top the print preset (and Save As…), Options… (back to
 //! the Print dialog), Print, Zoom and Close; on the left the tools (Selection S, Imposition I, Cut
 //! Marks C, Zoom Z); in the middle the sheet ([`sheet`]); below it the summary line beside Print
 //! ([`super::print_summary`]) and the footer: the sheet tabs (Page Up, Page Down), the paper and the
@@ -10,8 +10,8 @@
 //! print settings, `printer`, `toFile`, `preset`…), so `ui.dialog.set` fills it as it fills that
 //! dialog, sections' settings included (`imposition.columns`), plus its own: `__from` (`print` or
 //! `menu`), `__tool` (`select`, `impose`, `marks` or `zoom`; at first `impose` with imposition on,
-//! else `select`), `__zoom` (`page`, `width` or a percentage from 10 to 800), `__sheet` (the sheet shown,
-//! 0-based), `__selected` (0-based slots), `__anchor` (the slot a Shift-click measures from),
+//! else `select`), `__zoom` (`page`, `width` or a percentage from 10 to 800), `__sheet` (the sheet
+//! shown, 0-based), `__selected` (0-based slots), `__anchor` (the slot a Shift-click measures from),
 //! `__notice` (what the keyboard refused, announced), `__undo` (earlier `imposition` values, at
 //! most 100) and `__lock` (the art's proportion lock). Choosing a print preset (the list, or
 //! `ui.dialog.set` of `preset`) loads its settings whole: an imposition the preset lacks goes, and
@@ -367,7 +367,7 @@ fn ring(ui: &egui::Ui, resp: &egui::Response) {
     }
 }
 
-/// The bar on top: the print preset and Save Preset…, Options…, Print, Zoom and Close.
+/// The bar on top: the print preset and Save As…, Options…, Print, Zoom and Close.
 fn top_bar(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, state: impose_bar::PrintState, act: &mut Option<Act>) {
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| print::preset_rows(app, ui, d));
