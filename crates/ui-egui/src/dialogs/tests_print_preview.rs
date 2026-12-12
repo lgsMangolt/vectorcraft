@@ -442,7 +442,7 @@ fn grid_fields_clamp_and_update_the_sheet() {
     }
     type_into(&mut h, "Rows:", "99");
     assert_eq!(imposition(&h)["rows"], 50);
-    // Gaps are whole millimetres kept in points, 0–50 mm.
+    // Gaps are millimetres (to a hundredth) kept in points, 0–50 mm.
     type_into(&mut h, "H gap:", "5");
     let gap = imposition(&h)["gapX"].as_f64().unwrap();
     assert!((gap - 5.0 * 72.0 / 25.4).abs() < 1e-9, "5 mm is {gap} pt");
@@ -1305,4 +1305,184 @@ fn with_transverse_the_side_handles_change_the_axis_they_show() {
     type_into(&mut h, "Width:", "80");
     near(field_f64(&h, "scale.width"), sw, "Width leaves scale.width");
     assert!((field_f64(&h, "scale.height") - sh).abs() > 1.0, "and changes scale.height");
+}
+
+// ---------- the whole-branch review's fixes ----------
+
+/// A print preset's settings replace the window's whole: one without imposition turns a 2 × 5 grid
+/// off (the summary says 1 per sheet), and Ctrl+Z brings the grid back, as it does any change to
+/// the imposition. The Print dialog loads it the same way.
+#[test]
+fn a_preset_without_imposition_turns_the_grid_off_and_ctrl_z_brings_it_back() {
+    let (mut h, _) = pick_harness(3, json!({"columns": 2, "rows": 5}));
+    h.state_mut().run("print.presets.save", json!({"name": "Cards", "settings": {"imposition": {"columns": 2, "rows": 4}}})).unwrap();
+    // [Default] picked from the list (which loads it again whatever was loaded before).
+    dialog_set(h.state_mut(), "__loaded", json!(""));
+    dialog_set(h.state_mut(), "preset", json!("[Default]"));
+    h.run_steps(3);
+    assert!(!dialog(h.state_mut()).fields.contains_key("imposition"), "{:?}", imposition(&h));
+    let pv = preview_of(&mut h);
+    assert!(pv["imposition"].is_null() && pv["sheets"][0]["cells"].is_null(), "one per sheet: {}", pv["sheets"][0]);
+    let (line, _) = super::print_summary::line(&pv, "Proofer", 1);
+    assert!(line.contains("· 1 per sheet ·"), "{line}");
+    assert_eq!(undo_len(&h), 1, "the grid it replaced is kept for Undo");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(imposition(&h), json!({"columns": 2, "rows": 5}), "Ctrl+Z brings the 2 × 5 back");
+    // A saved preset named by ui.dialog.set: its grid comes in, and Undo takes it out again.
+    dialog_set(h.state_mut(), "preset", json!("Cards"));
+    h.run_steps(3);
+    assert_eq!((imposition(&h)["columns"].clone(), imposition(&h)["rows"].clone()), (json!(2), json!(4)));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(imposition(&h), json!({"columns": 2, "rows": 5}));
+    // The window's own fields stay.
+    let d = dialog(h.state_mut());
+    assert_eq!((d.str("__from"), d.str("__tool"), d.str("printer")), ("menu".into(), "impose".into(), "Proofer".into()));
+    // The Print dialog too: [Default] there turns the grid off.
+    let (mut app, _) = app(3);
+    app.run("file.print", json!({})).unwrap();
+    dialog_set(&mut app, "imposition", json!({"columns": 2, "rows": 5}));
+    dialog_set(&mut app, "__loaded", json!(""));
+    dialog_set(&mut app, "preset", json!("[Default]"));
+    frame_on(&context(), &mut app, vec![]);
+    assert!(!dialog(&mut app).fields.contains_key("imposition"));
+    assert_eq!(dialog(&mut app).str("__section"), "General", "and keeps its own fields");
+}
+
+/// The Grid row's Cut marks checkbox turns `imposition.cutMarks` off and on, the sheet's marks
+/// with it, through Undo; it is off with a 1 × 1 grid and reads in Portuguese.
+#[test]
+fn the_cut_marks_checkbox_turns_the_grid_marks_off_and_on() {
+    use egui::accesskit::{Role, Toggled};
+    let (mut h, _) = pick_harness(3, json!({"columns": 2, "rows": 2}));
+    let marks = |h: &mut Harness| preview_of(h)["sheets"][0]["marks"].as_array().map_or(0, Vec::len);
+    let on = |h: &Harness| h.get_by_role_and_label(Role::CheckBox, "Cut marks").accesskit_node().toggled() == Some(Toggled::True);
+    assert!(on(&h) && marks(&mut h) > 0, "on unless turned off, the grid's marks on the sheet");
+    h.get_by_role_and_label(Role::CheckBox, "Cut marks").click();
+    h.run_steps(3);
+    assert_eq!(imposition(&h)["cutMarks"], false);
+    assert!(!on(&h));
+    assert_eq!(marks(&mut h), 0, "the sheet's cut marks are gone");
+    assert_eq!(undo_len(&h), 1, "one entry for Undo");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(imposition(&h), json!({"columns": 2, "rows": 2}), "Ctrl+Z turns them back on");
+    assert!(on(&h) && marks(&mut h) > 0);
+    // Off, then on again by the checkbox.
+    for want in [false, true] {
+        h.get_by_role_and_label(Role::CheckBox, "Cut marks").click();
+        h.run_steps(3);
+        assert_eq!(imposition(&h)["cutMarks"], want);
+        assert_eq!(marks(&mut h) > 0, want);
+    }
+    crate::i18n::set_current(pt());
+    h.run_steps(2);
+    let named = h.query_by_role_and_label(Role::CheckBox, "Marcas de corte").is_some();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    assert!(named, "named in Portuguese");
+    // No imposition to mark with a 1 × 1 grid: the box waits for a grid.
+    dialog_set(h.state_mut(), "imposition", json!({"columns": 1, "rows": 1}));
+    h.run_steps(3);
+    assert!(h.get_by_role_and_label(Role::CheckBox, "Cut marks").accesskit_node().is_disabled());
+    h.check_accessibility();
+}
+
+/// Without imposition the sheet draws the trim marks it prints (the engine lists them); the
+/// printer's marks it doesn't draw are named in a note beside the summary line.
+#[test]
+fn trim_marks_are_drawn_and_the_marks_not_drawn_are_named() {
+    let (mut app, _) = app(1);
+    app.run("ui.printPreview", json!({})).unwrap();
+    dialog_set(&mut app, "marks.trim", json!(true));
+    let mut h = harness(app);
+    assert_eq!(preview_of(&mut h)["sheets"][0]["marks"].as_array().map_or(0, Vec::len), 8, "the trim marks, on the sheet");
+    assert!(h.query_by_label_contains("not drawn here").is_none(), "trim marks are drawn: no note");
+    dialog_set(h.state_mut(), "marks.registration", json!(true));
+    dialog_set(h.state_mut(), "marks.colorBars", json!(true));
+    h.run_steps(3);
+    let _ = h.get_by_label("Printed, not drawn here: Registration marks, Color bars");
+    dialog_set(h.state_mut(), "marks.pageInfo", json!(true));
+    crate::i18n::set_current(pt());
+    h.run_steps(3);
+    let named = h.query_by_label("Impressas, mas não desenhadas aqui: Marcas de registro, Barras de cores, Informações da página").is_some();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    assert!(named, "named in Portuguese");
+    h.check_accessibility();
+}
+
+/// `ui.dialog.cancel` on a Print Preview whose Close refuses (settings that can't print) fails with
+/// Close's own error and the window stays; once the settings print it closes, ok.
+#[test]
+fn ui_dialog_cancel_fails_when_close_refuses() {
+    let (mut app, _) = app(3);
+    app.run("ui.printPreview", json!({})).unwrap();
+    dialog_set(&mut app, "copies", json!(0));
+    let close = super::print_preview::close(&mut app).expect_err("Close refuses settings that can't print");
+    assert_eq!(kind(&app), Some(KIND));
+    let ctx = egui::Context::default();
+    let cancel = |app: &mut VectorcraftApp| {
+        let (req, _) = crate::control::ControlRequest::new("ui.dialog.cancel", json!({}));
+        let crate::control::Outcome::Done(r) = crate::control::handle(app, &ctx, &req) else { panic!("not done") };
+        r
+    };
+    let r = cancel(&mut app);
+    assert_eq!((r["ok"].clone(), r["error"].clone()), (json!(false), json!(close)), "{r}");
+    assert_eq!(kind(&app), Some(KIND), "the window is still open");
+    dialog_set(&mut app, "copies", json!(2));
+    let r = cancel(&mut app);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(app.ui.dialog.is_none());
+}
+
+/// Opening Print Preview from the menu on a document never set up and closing it unchanged leaves
+/// the document as it was: no print settings, no Undo step, not dirty. A change is kept.
+#[test]
+fn closing_without_changes_leaves_the_document_alone() {
+    let mut app = VectorcraftApp::new(Session::new(), Services::default());
+    app.run("file.new", json!({"width": 120, "height": 90})).unwrap();
+    let state = |app: &VectorcraftApp| {
+        let st = app.session.active().unwrap();
+        (st.is_dirty(), st.history.undo.len(), st.doc.print_setup.is_some())
+    };
+    let before = state(&app);
+    assert_eq!(before, (false, 0, false), "a fresh document");
+    app.run("ui.printPreview", json!({})).unwrap();
+    let ctx = context();
+    frame_on(&ctx, &mut app, vec![]);
+    frame_on(&ctx, &mut app, vec![key(egui::Key::Escape)]);
+    assert!(app.ui.dialog.is_none(), "Escape closes it");
+    assert_eq!(state(&app), before, "only looking changed nothing");
+    // The Print dialog's Done likewise; a change is kept, as one step.
+    app.run("file.print", json!({})).unwrap();
+    dialog_set(&mut app, "discard", json!(true));
+    super::confirm(&mut app).unwrap();
+    assert_eq!(state(&app), before);
+    app.run("ui.printPreview", json!({})).unwrap();
+    dialog_set(&mut app, "copies", json!(2));
+    super::cancel(&mut app);
+    assert_eq!(state(&app), (true, 1, true));
+    // Kept, then looked at again and closed: still one step.
+    app.run("ui.printPreview", json!({})).unwrap();
+    super::cancel(&mut app);
+    assert_eq!(state(&app), (true, 1, true));
+}
+
+/// The gap fields show a gap to a hundredth of a millimetre (trailing zeros dropped), so what
+/// they show is what prints, and take what is typed to a hundredth.
+#[test]
+fn the_gap_fields_show_the_gap_without_rounding_it_to_whole_millimetres() {
+    let mm = |v: f64| v * 72.0 / 25.4;
+    let (mut h, _) = bar_harness(3, json!({"columns": 2, "rows": 2, "gapX": mm(2.4)}));
+    assert_eq!(field_of(&h, "H gap:").value().as_deref(), Some("2.4"));
+    assert_eq!(field_of(&h, "V gap:").value().as_deref(), Some("0"));
+    assert!((imposition(&h)["gapX"].as_f64().unwrap() - mm(2.4)).abs() < 1e-9, "showing it changes nothing");
+    assert_eq!(undo_len(&h), 0);
+    type_into(&mut h, "V gap:", "1.25");
+    assert!((imposition(&h)["gapY"].as_f64().unwrap() - mm(1.25)).abs() < 1e-9, "{}", imposition(&h));
+    assert_eq!(field_of(&h, "V gap:").value().as_deref(), Some("1.25"));
+    type_into(&mut h, "V gap:", "3.456");
+    assert!((imposition(&h)["gapY"].as_f64().unwrap() - mm(3.46)).abs() < 1e-9, "{}", imposition(&h));
+    assert_eq!(field_of(&h, "V gap:").value().as_deref(), Some("3.46"));
+    assert!((imposition(&h)["gapX"].as_f64().unwrap() - mm(2.4)).abs() < 1e-9, "the other gap is untouched");
 }

@@ -531,15 +531,22 @@ pub(crate) fn field_set(app: &mut VectorcraftApp, field: &str, old: Option<&Valu
 }
 
 /// Close the open dialog as Cancel does, rolling back a live preview and showing the dialog it was
-/// opened over (`ui.dialog.cancel`). Print Preview closes as its Close does.
+/// opened over. Print Preview closes as its Close does; when it refuses (settings that can't
+/// print), the status bar says why.
 pub fn cancel(app: &mut VectorcraftApp) {
+    if let Err(e) = try_cancel(app) {
+        app.status(e);
+    }
+}
+
+/// [`cancel`] for `ui.dialog.cancel`: the error when the dialog stays open (Print Preview's Close
+/// refused), as its Close returns it.
+pub fn try_cancel(app: &mut VectorcraftApp) -> Result<(), String> {
     missing_fonts::requeue_replaced(app);
     if app.ui.dialog.as_ref().is_some_and(|d| d.kind == print_preview::KIND) {
-        if let Err(e) = print_preview::close(app) {
-            app.status(e);
-        }
+        let r = print_preview::close(app).map(|_| ());
         settle(app);
-        return;
+        return r;
     }
     if let Some(d) = app.ui.dialog.take() {
         if d.kind == swatch_conflict::KIND {
@@ -555,6 +562,7 @@ pub fn cancel(app: &mut VectorcraftApp) {
         app.ui.dialog = parent(&d);
     }
     settle(app);
+    Ok(())
 }
 
 /// Whether the open dialog has a Reset ([`DialogSpec::reset`]).

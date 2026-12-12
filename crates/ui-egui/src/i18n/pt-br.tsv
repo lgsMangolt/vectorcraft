@@ -6432,6 +6432,9 @@ swatch	Yellow Green	Verde-amarelado
 # Print Preview (Visualizar impressão): the large window, its slots (casas), sheets (folhas) and summary line.
 	Imposition	Imposição
 	Cut Marks	Marcas de corte
+	Cut marks	Marcas de corte
+	Marks along the grid's cut lines	Marcas nas linhas de corte da grade
+	Printed, not drawn here: {marks}	Impressas, mas não desenhadas aqui: {marks}
 	Full Page	Página inteira
 	Page Width	Largura da página
 	Zoom:	Zoom:

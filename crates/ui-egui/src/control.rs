@@ -365,10 +365,9 @@ pub fn handle(app: &mut VectorcraftApp, ctx: &egui::Context, req: &ControlReques
             None => err("no dialog open"),
         },
         "ui.dialog.confirm" => wrap(crate::dialogs::confirm(app)),
-        "ui.dialog.cancel" => {
-            crate::dialogs::cancel(app);
-            ok(Value::Null)
-        }
+        // Print Preview's Close can refuse (settings that can't print): the window stays and
+        // this says why, as its Close does.
+        "ui.dialog.cancel" => wrap(crate::dialogs::try_cancel(app).map(|()| Value::Null)),
         "ui.resize" => {
             let w = p.get("width").and_then(Value::as_f64).unwrap_or(1440.0) as f32;
             let h = p.get("height").and_then(Value::as_f64).unwrap_or(900.0) as f32;

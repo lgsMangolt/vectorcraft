@@ -1,8 +1,9 @@
 //! The Imposition bar of Print Preview, and what the window does when the grid doesn't fit.
 //!
 //! With the Imposition tool the bar has two rows. **Grid**: Columns and Rows (whole numbers, 1–50),
-//! the H and V gaps (whole millimetres, 0–50, kept in points in `imposition.gapX` and `gapY`) and
-//! Most That Fits, which shows on its own button how much fits and applies it. **Pages**: the three
+//! the H and V gaps (millimetres to a hundredth, 0–50, kept in points in `imposition.gapX` and
+//! `gapY`), Cut marks (`imposition.cutMarks`) and Most That Fits, which shows on its own button how
+//! much fits and applies it. **Pages**: the three
 //! fills (`imposition.fill`) with a hint of what each sheet holds, and Undo. Columns and rows of
 //! 1 × 1 turn the imposition off (the `imposition` field is removed).
 //!
@@ -109,6 +110,15 @@ fn alert_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// The imposition the dialog holds: its `imposition` field, else the default grid (1 × 1).
 pub(super) fn current(d: &Dialog) -> Imposition {
     d.fields.get("imposition").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+}
+
+/// The decimals the gap fields show and take (millimetres): a gap of 2.4 mm reads 2.4, not 2.
+const GAP_DECIMALS: usize = 2;
+
+/// A gap of `pt` points as the gap fields show it: millimetres to [`GAP_DECIMALS`] places.
+pub(super) fn gap_mm(pt: f64) -> f64 {
+    let scale = 10f64.powi(GAP_DECIMALS as i32);
+    (Unit::Millimeters.from_pt(pt) * scale).round() / scale
 }
 
 /// Where the frame of a scrub that already put an entry on the Undo stack is kept (egui memory).
@@ -257,18 +267,24 @@ fn grid_row(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
                 (tl!("V gap:"), "gapY", now.gap_y, |i, v| i.gap_y = v),
             ] {
                 widgets::field_label(ui, label);
-                let shown = Unit::Millimeters.from_pt(pt).round();
+                let shown = gap_mm(pt);
                 let max = Unit::Millimeters.from_pt(MAX_GAP).round();
-                if let Some(mm) = widgets::range_field(ui, ("print-preview-grid", id), shown, 0.0..=max, "", 0, 52.0)
+                if let Some(mm) = widgets::range_field(ui, ("print-preview-grid", id), shown, 0.0..=max, "", GAP_DECIMALS, 52.0)
                     && mm.is_finite()
                     && mm != shown
                 {
-                    // Whole millimetres, kept in points, never past what the engine takes.
-                    edit(ui.ctx(), d, |i| set(i, Unit::Millimeters.to_pt(mm.round()).clamp(0.0, MAX_GAP)));
+                    // Millimetres to a hundredth, kept in points, never past what the engine takes.
+                    edit(ui.ctx(), d, |i| set(i, Unit::Millimeters.to_pt(mm).clamp(0.0, MAX_GAP)));
                 }
                 ui.label(egui::RichText::new("mm").color(Tokens::get(ui.ctx()).text_dim));
                 ui.add_space(6.0);
             }
+            // The grid's cut marks (`imposition.cutMarks`), on unless turned off.
+            let r = widgets::check_tip(ui, tl!("Cut marks"), now.cut_marks, now.active(), tl!("Marks along the grid's cut lines"));
+            if r {
+                edit(ui.ctx(), d, |i| i.cut_marks = !now.cut_marks);
+            }
+            ui.add_space(6.0);
         });
         let text = match most {
             Some((c, r)) => i18n::fmt(tl!("Most that fits ({columns} × {rows})"), &[("columns", &c.to_string()), ("rows", &r.to_string())]),

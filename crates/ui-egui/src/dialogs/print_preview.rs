@@ -12,8 +12,10 @@
 //! `menu`), `__tool` (`select`, `impose`, `marks` or `zoom`; at first `impose` with imposition on,
 //! else `select`), `__zoom` (`page`, `width`, `50`, `100` or `200`), `__sheet` (the sheet shown,
 //! 0-based), `__selected` (0-based slots), `__anchor` (the slot a Shift-click measures from),
-//! `__notice` (what the keyboard refused, announced) and `__undo` (earlier `imposition` values, at
-//! most 100).
+//! `__notice` (what the keyboard refused, announced), `__undo` (earlier `imposition` values, at
+//! most 100) and `__lock` (the art's proportion lock). Choosing a print preset (the list, or
+//! `ui.dialog.set` of `preset`) loads its settings whole: an imposition the preset lacks goes, and
+//! the one it replaces is kept for Undo.
 //!
 //! With the Imposition tool the sheet has the Imposition bar above it ([`impose_bar`]: the grid, the
 //! gaps, Most That Fits, the fill and Undo), and when the grid doesn't fit the paper a red band
@@ -31,8 +33,12 @@
 //!
 //! Close and Escape (`ui.dialog.cancel`, [`close`]) go back to the Print dialog with the fields as
 //! they are when it was opened from there; opened from the menu they keep the settings with the
-//! document (`print.setup`, as the Print dialog's Done does) and close. Print (`ui.dialog.confirm`)
-//! keeps them and prints, as the Print dialog's Print does.
+//! document when they changed (`print.setup`, as the Print dialog's Done does: only looking leaves
+//! the document as it was) and close; settings that can't print keep the window open, and
+//! `ui.dialog.cancel` fails with the reason. Print (`ui.dialog.confirm`) keeps them and prints, as
+//! the Print dialog's Print does. Of the printer's marks the sheet draws the trim marks and the
+//! grid's cut marks (`print.preview`'s `marks`); registration marks, colour bars and page
+//! information are named in a note beside the summary line: they print, undrawn.
 
 mod impose_bar;
 mod place_bar;
@@ -222,6 +228,10 @@ enum Act {
 fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
     let Some(mut d) = app.ui.dialog.clone() else { return };
     let t = Tokens::get(ctx);
+    // A preset named by `ui.dialog.set` loads as one picked from the list does.
+    if let Err(e) = print::sync_preset(app, &mut d) {
+        app.status(e);
+    }
     let shown = print::preview_of(app, ctx, &print::settings(&d));
     let pv: &Result<Value, String> = &shown;
     let sheets = pv.as_ref().ok().and_then(|v| v["sheets"].as_array()).map(Vec::as_slice).unwrap_or_default();
@@ -432,7 +442,20 @@ fn summary(ui: &mut egui::Ui, d: &Dialog, pv: &Result<Value, String>) {
             Err(e) => (crate::i18n::msg(e), true),
         };
         print_summary::show(ui, &text, problem);
+        if let Some(note) = undrawn_marks(d) {
+            ui.add_space(16.0);
+            ui.add(egui::Label::new(egui::RichText::new(note).size(12.0).color(Tokens::get(ui.ctx()).text_dim)).truncate());
+        }
     });
+}
+
+/// The printer's marks that are on but the sheet doesn't draw (registration marks, colour bars,
+/// page information: only the trim and cut marks are drawn), as a note that they print anyway.
+fn undrawn_marks(d: &Dialog) -> Option<String> {
+    const UNDRAWN: [(&str, &str); 3] =
+        [("marks.registration", "Registration marks"), ("marks.colorBars", "Color bars"), ("marks.pageInfo", "Page information")];
+    let on: Vec<&str> = UNDRAWN.iter().filter(|(p, _)| super::save_pdf::get(d, p).as_bool() == Some(true)).map(|(_, n)| tl!(n)).collect();
+    (!on.is_empty()).then(|| crate::i18n::fmt(tl!("Printed, not drawn here: {marks}"), &[("marks", &on.join(", "))]))
 }
 
 /// The footer: the sheet tabs, the paper and its orientation, the printer and Print.

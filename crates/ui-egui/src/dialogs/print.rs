@@ -137,15 +137,30 @@ pub(super) fn stop_saving_preset(d: &mut Dialog) {
     d.fields.remove(SAVE_AS);
 }
 
-/// Load the settings of the preset `preset` names once it changed (the list, or `ui.dialog.set`).
-fn sync_preset(app: &VectorcraftApp, d: &mut Dialog) -> Result<(), String> {
+/// Load the settings of the preset `preset` names once it changed (the list, or `ui.dialog.set`):
+/// they replace the dialog's settings whole, so a setting the preset leaves out (an imposition,
+/// which is off unless set) is gone, not kept from before. In Print Preview a load that changes
+/// the imposition keeps the one it replaces for Undo ([`super::print_preview::push_undo`]).
+pub(super) fn sync_preset(app: &VectorcraftApp, d: &mut Dialog) -> Result<(), String> {
     let name = d.str("preset");
     if (d.kind != KIND && d.kind != super::print_preview::KIND) || name == d.str(LOADED) {
         return Ok(());
     }
     d.fields.insert(LOADED.into(), json!(name));
     let set = app.session.print_preset_settings(&name).ok_or_else(|| format!("no print preset named `{name}`"))?;
-    d.fields.extend(fields_of(&set)?);
+    let fields = fields_of(&set)?;
+    if d.kind == super::print_preview::KIND {
+        let imposition =
+            |v: Option<&Value>| v.and_then(|v| serde_json::from_value::<vectorcraft_pdf::Imposition>(v.clone()).ok()).unwrap_or_default();
+        let (was, now) = (imposition(d.fields.get("imposition")), imposition(fields.get("imposition")));
+        if was != now && (was.active() || now.active()) {
+            super::print_preview::push_undo(d);
+        }
+    }
+    // The settings the preset doesn't hold go; the window's own fields (`__`) and those that
+    // aren't settings stay.
+    d.fields.retain(|k, _| k.starts_with("__") || NOT_SETTINGS.contains(&k.as_str()) || fields.contains_key(k));
+    d.fields.extend(fields);
     Ok(())
 }
 
@@ -226,6 +241,12 @@ pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, Str
         return r;
     }
     let settings = settings(&d);
+    // Done with the settings the document has (its defaults when never set up): nothing to keep,
+    // so the document gets no Undo step and isn't changed by only looking.
+    if done && unchanged(app, &settings) {
+        app.ui.dialog = None;
+        return Ok(json!({ "settings": settings }));
+    }
     let p = json!({ "settings": settings });
     // Laid out first, so a bad range or overlap is refused before anything is kept.
     app.session.execute("print.preview", &p).map_err(|e| e.to_string())?;
@@ -244,6 +265,14 @@ pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, Str
     }
     app.ui.dialog = None;
     Ok(r)
+}
+
+/// Whether `settings` (the dialog's) are the ones the active document has: those saved with it,
+/// else the defaults it opens the dialogs on.
+fn unchanged(app: &VectorcraftApp, settings: &Value) -> bool {
+    let Some(st) = app.session.active() else { return false };
+    let saved: PrintSettings = st.doc.print_setup.clone().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    serde_json::from_value::<PrintSettings>(settings.clone()).is_ok_and(|s| s == saved)
 }
 
 // ---------- the dialog ----------
