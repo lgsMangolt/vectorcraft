@@ -1151,3 +1151,26 @@ fn enter_in_a_field_commits_it_without_printing() {
     assert_eq!(print_field(&h, "copies"), 4, "it takes the value");
     assert!(jobs.borrow().is_empty());
 }
+
+#[test]
+fn enter_prints_from_a_freshly_opened_print_dialog() {
+    // Ctrl+P, then Enter: no field has the keyboard, so Enter is Print.
+    let (mut app, jobs) = app();
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    assert!(h.ctx.memory(|m| m.focused()).is_none(), "opening the dialog focuses no field");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().ui.dialog.is_none(), "the dialog closes");
+    assert_eq!(jobs.borrow().len(), 1, "the job is printed");
+    // Print disabled (the grid doesn't fit the sheet): Enter does nothing.
+    let (mut app, jobs) = sized_app(1, 255, 142);
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "media", json!("a4"));
+    set(&mut app, "imposition", json!({"columns": 3, "rows": 6}));
+    let mut h = harness(app);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND), "the dialog stays");
+    assert!(jobs.borrow().is_empty(), "nothing prints");
+}

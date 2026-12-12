@@ -346,6 +346,11 @@ fn body_with_buttons(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog
     // itself), so it doesn't also print; with none, Enter is Print. While Save As… asks for a name,
     // Enter saves the preset, as Print does then.
     let enter_on_control = ui.input(|i| i.key_pressed(egui::Key::Enter)) && ui.memory(|m| m.focused().is_some()) && !d.fields.contains_key(SAVE_AS);
+    // Just opened, no field takes the keyboard (dialogs give it to the first one): Ctrl+P, then
+    // Enter prints.
+    if d.kind == KIND {
+        ui.data_mut(|m| m.remove_temp::<bool>(widgets::dialog_focus_flag()));
+    }
     let act = draw(app, ui, d);
     if enter_on_control || d.kind != KIND {
         widgets::reject_dialog_commit(ui.ctx());
