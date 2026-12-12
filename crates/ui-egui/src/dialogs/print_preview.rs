@@ -13,11 +13,18 @@
 //! else `select`), `__zoom` (`page`, `width`, `50`, `100` or `200`), `__sheet` (the sheet shown,
 //! 0-based), `__selected` (0-based slots) and `__undo` (earlier `imposition` values, at most 100).
 //!
+//! With the Imposition tool the sheet has the Imposition bar above it ([`impose_bar`]: the grid, the
+//! gaps, Most That Fits, the fill and Undo), and when the grid doesn't fit the paper a red band
+//! (Use C × R, Undo) and a Print button that is off ("Doesn't fit the sheet"); a slot asking for a
+//! page that doesn't exist makes it "Print anyway (1 problem)". Every change to the `imposition`
+//! field goes through [`push_undo`], which keeps the one it replaces on `__undo`.
+//!
 //! Close and Escape (`ui.dialog.cancel`, [`close`]) go back to the Print dialog with the fields as
 //! they are when it was opened from there; opened from the menu they keep the settings with the
 //! document (`print.setup`, as the Print dialog's Done does) and close. Print (`ui.dialog.confirm`)
 //! keeps them and prints, as the Print dialog's Print does.
 
+mod impose_bar;
 mod sheet;
 
 use serde_json::{Value, json};
@@ -41,6 +48,8 @@ const ZOOM: &str = "__zoom";
 const SHEET: &str = "__sheet";
 const SELECTED: &str = "__selected";
 const UNDO: &str = "__undo";
+/// The most earlier `imposition` values `__undo` keeps.
+const UNDO_LIMIT: usize = 100;
 /// The fields only the window has, which the Print dialog leaves out.
 const OWN: [&str; 5] = [FROM, TOOL, ZOOM, SELECTED, UNDO];
 
@@ -87,6 +96,34 @@ fn open_from(d: &mut Dialog, from: &str) {
     d.fields.entry(SHEET).or_insert(json!(0));
     d.fields.insert(SELECTED.into(), json!([]));
     d.fields.insert(UNDO.into(), json!([]));
+}
+
+/// Keep the `imposition` as it is now (`null` when off) on the Undo stack (`__undo`), before a change
+/// to it; the oldest goes past [`UNDO_LIMIT`]. Every change the window makes to the imposition calls
+/// this first (the Imposition bar's, and the slots' pages).
+pub(super) fn push_undo(d: &mut Dialog) {
+    let now = d.fields.get("imposition").cloned().unwrap_or(Value::Null);
+    let stack = d.fields.entry(UNDO).or_insert_with(|| json!([]));
+    if !stack.is_array() {
+        *stack = json!([]);
+    }
+    if let Some(stack) = stack.as_array_mut() {
+        stack.push(now);
+        let extra = stack.len().saturating_sub(UNDO_LIMIT);
+        stack.drain(..extra);
+    }
+}
+
+/// Undo: the `imposition` before the last change comes back (off when it was off). Returns false
+/// when there is nothing to undo.
+pub(super) fn undo(d: &mut Dialog) -> bool {
+    let Some(before) = d.fields.get_mut(UNDO).and_then(Value::as_array_mut).and_then(Vec::pop) else { return false };
+    if before.is_null() {
+        d.fields.remove("imposition");
+    } else {
+        d.fields.insert("imposition".into(), before);
+    }
+    true
 }
 
 /// Close (and Escape, `ui.dialog.cancel`): back to the Print dialog with the fields as they are when
@@ -158,6 +195,7 @@ fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
     let sheets = pv.as_ref().ok().and_then(|v| v["sheets"].as_array()).map(Vec::as_slice).unwrap_or_default();
     keys(ctx, &mut d, sheets.len());
     let index = (d.f64(SHEET, 0.0).max(0.0) as usize).min(sheets.len().saturating_sub(1));
+    let state = impose_bar::print_state(pv);
     let mut act = None;
     let outer = ctx.content_rect().shrink(EDGE);
     let inner = (outer.size() - egui::Vec2::splat(2.0 * f32::from(MARGIN) + 2.0)).max(egui::vec2(200.0, 200.0));
@@ -181,23 +219,29 @@ fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
             let name = app.session.active().map(|st| st.title()).unwrap_or_default();
             let heading = if name.is_empty() { title.to_string() } else { format!("{title} — {name}") };
             ui.label(egui::RichText::new(heading).font(theme::semibold(15.0)).color(t.text_strong));
-            top_bar(app, ui, &mut d, &mut act);
+            top_bar(app, ui, &mut d, state, &mut act);
             ui.separator();
             let middle = egui::vec2(ui.available_width(), (ui.available_height() - BOTTOM).max(80.0));
             ui.allocate_ui_with_layout(middle, egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 tools(ui, &mut d);
                 ui.add_space(6.0);
-                ui.allocate_ui(ui.available_size(), |ui| match sheets.get(index) {
-                    Some(sheet) => sheet::show(app, ui, &mut d, sheet),
-                    None => nothing(app, ui, pv),
+                ui.allocate_ui_with_layout(ui.available_size(), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    // The Imposition bar, and the band when the grid doesn't fit, above the sheet.
+                    impose_bar::show(app, ui, &mut d);
+                    ui.allocate_ui(ui.available_size(), |ui| match sheets.get(index) {
+                        Some(sheet) => sheet::show(app, ui, &mut d, sheet),
+                        None => nothing(app, ui, pv),
+                    });
                 });
             });
             ui.separator();
             summary(ui, &d, pv);
-            footer(ui, &mut d, sheets, index, &mut act);
+            footer(ui, &mut d, sheets, index, state, &mut act);
         });
     app.ui.dialog = Some(d.clone());
     let r = match act {
+        // A grid that doesn't fit is never sent: the engine would refuse it, and the button is off.
+        Some(Act::Print) if state == impose_bar::PrintState::Blocked => Ok(()),
         Some(Act::Print) => super::confirm(app).map(|_| ()),
         Some(Act::Options) => {
             back_to_print(app, d);
@@ -242,7 +286,7 @@ fn ring(ui: &egui::Ui, resp: &egui::Response) {
 }
 
 /// The bar on top: the print preset and Save Preset…, Options…, Print, Zoom and Close.
-fn top_bar(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, act: &mut Option<Act>) {
+fn top_bar(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, state: impose_bar::PrintState, act: &mut Option<Act>) {
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| print::preset_rows(app, ui, d));
         ui.add_space(12.0);
@@ -251,7 +295,7 @@ fn top_bar(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, act: &mu
         if r.clicked() {
             *act = Some(Act::Options);
         }
-        let r = widgets::primary_button(ui, tl!("Print"));
+        let r = impose_bar::print_button(ui, state);
         ring(ui, &r);
         if r.clicked() {
             *act = Some(Act::Print);
@@ -336,7 +380,7 @@ fn summary(ui: &mut egui::Ui, d: &Dialog, pv: &Result<Value, String>) {
 }
 
 /// The footer: the sheet tabs, the paper and its orientation, the printer and Print.
-fn footer(ui: &mut egui::Ui, d: &mut Dialog, sheets: &[Value], index: usize, act: &mut Option<Act>) {
+fn footer(ui: &mut egui::Ui, d: &mut Dialog, sheets: &[Value], index: usize, state: impose_bar::PrintState, act: &mut Option<Act>) {
     let t = Tokens::get(ui.ctx());
     ui.horizontal(|ui| {
         let r = widgets::icon_button_enabled(ui, "chevron-left", tl!("Previous sheet (Page Up)"), false, index > 0, 22.0);
@@ -380,7 +424,7 @@ fn footer(ui: &mut egui::Ui, d: &mut Dialog, sheets: &[Value], index: usize, act
         let printer = crate::i18n::fmt(tl!("Printer: {name}"), &[("name", &printer_name(d))]);
         ui.label(egui::RichText::new(printer).color(t.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let r = widgets::primary_button(ui, tl!("Print"));
+            let r = impose_bar::print_button(ui, state);
             ring(ui, &r);
             if r.clicked() {
                 *act = Some(Act::Print);

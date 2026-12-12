@@ -6458,3 +6458,20 @@ swatch	Yellow Green	Verde-amarelado
 	empty slots: {n}	casas vazias: {n}
 	pages {first}–{last} in sequence	páginas {first}–{last} em sequência
 	Print Preview is not open	A janela Visualizar impressão não está aberta
+	H gap:	Espaço H:
+	V gap:	Espaço V:
+	Most that fits ({columns} × {rows})	Máximo que cabe ({columns} × {rows})
+	Most that fits	Máximo que cabe
+	Fills the sheet with the most slots that fit	Enche a folha com o máximo de casas que cabem
+	One sheet per page	Uma folha por página
+	Choose per slot	Escolher por casa
+	In sequence	Em sequência
+@plural	Each sheet is all one page: {n} sheet|Each sheet is all one page: {n} sheets	Cada folha sai toda com uma página: {n} folha|Cada folha sai toda com uma página: {n} folhas
+	No empty slots on the last sheet	Nenhuma casa vazia na última folha
+@plural	{n} empty slot on the last sheet|{n} empty slots on the last sheet	{n} casa vazia na última folha|{n} casas vazias na última folha
+	Undo the last change to the imposition	Desfaz a última mudança da imposição
+	Doesn't fit the sheet	Não cabe na folha
+@plural	Print anyway ({n} problem)|Print anyway ({n} problems)	Imprimir mesmo assim ({n} problema)|Imprimir mesmo assim ({n} problemas)
+	The {columns} × {rows} grid doesn't fit: this sheet holds at most {most_columns} × {most_rows}	A grade {columns} × {rows} não cabe: nesta folha cabem no máximo {most_columns} × {most_rows}
+	The {columns} × {rows} grid doesn't fit this sheet	A grade {columns} × {rows} não cabe nesta folha
+	Use {columns} × {rows}	Usar {columns} × {rows}
