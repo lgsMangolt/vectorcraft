@@ -16,7 +16,7 @@
 //! With the Imposition tool the sheet has the Imposition bar above it ([`impose_bar`]: the grid, the
 //! gaps, Most That Fits, the fill and Undo), and when the grid doesn't fit the paper a red band
 //! (Use C × R, Undo) and a Print button that is off ("Doesn't fit the sheet"); a slot asking for a
-//! page that doesn't exist makes it "Print anyway (1 problem)". Every change to the `imposition`
+//! page that doesn't exist makes it "Print anyway (1 problem)". Every change the Imposition bar makes to the `imposition`
 //! field goes through [`push_undo`], which keeps the one it replaces on `__undo`.
 //!
 //! Close and Escape (`ui.dialog.cancel`, [`close`]) go back to the Print dialog with the fields as
@@ -99,8 +99,8 @@ fn open_from(d: &mut Dialog, from: &str) {
 }
 
 /// Keep the `imposition` as it is now (`null` when off) on the Undo stack (`__undo`), before a change
-/// to it; the oldest goes past [`UNDO_LIMIT`]. Every change the window makes to the imposition calls
-/// this first (the Imposition bar's, and the slots' pages).
+/// to it; the oldest goes past [`UNDO_LIMIT`]. Every change the Imposition bar makes to the
+/// imposition calls this first; changes to the slots' pages are to call it too (not yet).
 pub(super) fn push_undo(d: &mut Dialog) {
     let now = d.fields.get("imposition").cloned().unwrap_or(Value::Null);
     let stack = d.fields.entry(UNDO).or_insert_with(|| json!([]));

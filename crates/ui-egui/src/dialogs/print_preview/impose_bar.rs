@@ -74,10 +74,27 @@ pub(super) fn print_button(ui: &mut egui::Ui, state: PrintState) -> egui::Respon
     }
 }
 
+/// The WCAG contrast ratio of two colours.
+fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+    let lum = |c: egui::Color32| {
+        let ch = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 /// A button in the warning colour, as wide as its label needs.
 fn alert_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let fg = egui::Color32::BLACK;
+    // The theme's text colour that reads best on the warning colour.
+    let fg = [t.text_strong, t.text, t.panel_darker, t.input]
+        .into_iter()
+        .max_by(|a, b| contrast(*a, t.warning).total_cmp(&contrast(*b, t.warning)))
+        .unwrap_or(t.text_strong);
     let galley = ui.painter().layout_no_wrap(text.to_string(), theme::semibold(12.5), fg);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2((galley.size().x + 32.0).max(72.0), 28.0), egui::Sense::click());
     let bg = if resp.hovered() { t.warning.gamma_multiply(0.85) } else { t.warning };
