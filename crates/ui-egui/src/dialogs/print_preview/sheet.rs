@@ -3,6 +3,11 @@
 //! and name. A slot that asks for a page that doesn't exist has an error border, icon and text.
 //! Everything is placed as `print.preview` lays it out.
 //!
+//! With the fill "Choose per slot" the slots can be picked ([`super::slots`]): a click, Shift-click
+//! and Ctrl-click on a slot, a box dragged over the sheet, and the headers C1… (above the columns)
+//! and L1… (left of the rows). Each slot and header is a control the keyboard reaches with Tab; a
+//! slot keeps the arrow keys while it has the focus, for the slots' own walk.
+//!
 //! The art is one texture per artboard, shared by every slot that prints it (a 2 × 5 grid of page 1
 //! renders page 1 once), and kept until the document, the layers or the size changes. Only the
 //! sheet shown is drawn.
@@ -15,16 +20,22 @@ use vectorcraft_pdf::PrintLayers;
 
 use super::super::print::rect_of;
 use super::super::save_pdf::{choice, get};
+use super::slots::{self, Line};
 use super::{SELECTED, TOOL, ZOOM};
 use crate::state::Dialog;
 use crate::theme::{self, Tokens};
-use crate::{VectorcraftApp, widgets};
+use crate::{VectorcraftApp, i18n, widgets};
 
 /// The name of the art textures.
 pub(in crate::dialogs) const ART: &str = "print-preview-sheet-art";
 
 /// Where the sheet was last drawn (an `egui::Rect` in the context's temp data, by `Id::unique`).
 pub(in crate::dialogs) const PAGE: &str = "print-preview-sheet-page";
+
+/// The id of slot `number` (1-based).
+pub(in crate::dialogs) fn slot_id(number: u64) -> egui::Id {
+    egui::Id::unique(("print-preview-slot", number))
+}
 
 /// Room around the sheet (points).
 const PAD: f32 = 24.0;
@@ -84,13 +95,15 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, 
     egui::ScrollArea::both().id_salt("print-preview-sheet").auto_shrink([false, false]).scroll_source(wheel_off).show(ui, |ui| {
         let room = ui.available_size();
         let content = egui::vec2((size.x * fit + 2.0 * PAD).max(room.x), (size.y * fit + 2.0 * PAD).max(room.y));
-        // Not focusable: Tab goes through the slots.
-        let (area, resp) = ui.allocate_exact_size(content, egui::Sense::CLICK);
+        // Not focusable: Tab goes through the slots. Picking slots, a drag on it draws a box.
+        let picking = slots::picking(d);
+        let sense = if picking { egui::Sense::CLICK | egui::Sense::DRAG } else { egui::Sense::CLICK };
+        let (area, resp) = ui.allocate_exact_size(content, sense);
         let page = egui::Rect::from_center_size(area.center(), size * fit);
         ui.ctx().data_mut(|m| m.insert_temp(egui::Id::unique(PAGE), page));
-        let slots = draw(app, ui, d, sheet, page, fit);
+        let hit = draw(app, ui, d, sheet, page, fit, &resp, picking);
         if zoom_tool {
-            let (zoom_in, zoom_out) = (resp.clicked() || slots.0, resp.secondary_clicked() || slots.1);
+            let (zoom_in, zoom_out) = (resp.clicked() || hit.0, resp.secondary_clicked() || hit.1);
             if zoom_in != zoom_out {
                 super::step_zoom(d, if zoom_in { 1 } else { -1 }, scale_of);
             }
@@ -125,7 +138,17 @@ fn wheel_steps(ctx: &egui::Context) -> i32 {
 
 /// Draw the paper of `sheet` at `page` (`fit` points per pt) and what it prints, and the slots →
 /// whether a slot was clicked, and whether one was clicked with the secondary button.
-fn draw(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &Dialog, sheet: &Value, page: egui::Rect, fit: f32) -> (bool, bool) {
+#[allow(clippy::too_many_arguments)]
+fn draw(
+    app: &mut VectorcraftApp,
+    ui: &mut egui::Ui,
+    d: &mut Dialog,
+    sheet: &Value,
+    page: egui::Rect,
+    fit: f32,
+    background: &egui::Response,
+    picking: bool,
+) -> (bool, bool) {
     let t = Tokens::get(ui.ctx());
     let painter = ui.painter().clone();
     painter.rect_filled(page.translate(egui::vec2(2.0, 2.0)), 0.0, egui::Color32::from_black_alpha(60));
@@ -180,11 +203,133 @@ fn draw(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &Dialog, sheet: &Value, 
         clip.line_segment([to_screen(n(0), n(1)), to_screen(n(2), n(3))], mark);
     }
     let mut clicked = (false, false);
+    // Where each slot is on the screen, with its 0-based index.
+    let mut at: Vec<(usize, egui::Rect)> = vec![];
+    if picking {
+        headers(ui, d, cells, page, &to_screen);
+    }
+    let mut drag = Drag::default();
     for cell in cells {
-        let c = slot(ui, d, cell, &to_screen);
-        clicked = (clicked.0 || c.0, clicked.1 || c.1);
+        let c = slot(ui, d, cell, &to_screen, picking);
+        clicked = (clicked.0 || c.clicked, clicked.1 || c.secondary);
+        drag = drag.or(c.drag);
+        if let (Some(number), Some(trim)) = (cell["slot"].as_u64(), rect_of(&cell["trim"])) {
+            let r = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1));
+            at.push((usize::try_from(number).unwrap_or(0).saturating_sub(1), r));
+        }
+    }
+    if picking {
+        drag = drag.or(Drag { dragging: background.dragged(), stopped: background.drag_stopped() });
+        let mods = ui.input(|i| i.modifiers);
+        if background.clicked() && !(mods.shift || mods.command || mods.ctrl) {
+            slots::pick(d, vec![], mods);
+        }
+        selection_box(ui, d, &at, drag, mods);
     }
     clicked
+}
+
+/// What a slot or the sheet's background did with the pointer this frame.
+#[derive(Clone, Copy, Default)]
+struct Drag {
+    dragging: bool,
+    stopped: bool,
+}
+
+impl Drag {
+    fn or(self, o: Self) -> Self {
+        Self { dragging: self.dragging || o.dragging, stopped: self.stopped || o.stopped }
+    }
+}
+
+/// The box a drag draws over the sheet: drawn as it grows, and on release it picks the slots it
+/// touched at its last frame (added to those picked with Shift or Ctrl held).
+fn selection_box(ui: &egui::Ui, d: &mut Dialog, at: &[(usize, egui::Rect)], drag: Drag, mods: egui::Modifiers) {
+    let key = egui::Id::unique("print-preview-slot-box");
+    if drag.dragging {
+        let (from, to) = ui.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos().or(i.pointer.latest_pos())));
+        if let (Some(from), Some(to)) = (from, to) {
+            let rect = egui::Rect::from_two_pos(from, to);
+            ui.ctx().data_mut(|m| m.insert_temp(key, rect));
+            let t = Tokens::get(ui.ctx());
+            ui.painter().rect(rect, 0.0, t.accent.gamma_multiply(0.15), egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+        }
+    } else if drag.stopped
+        && let Some(rect) = ui.ctx().data(|m| m.get_temp::<egui::Rect>(key))
+    {
+        ui.ctx().data_mut(|m| m.remove::<egui::Rect>(key));
+        slots::pick(d, at.iter().filter(|(_, r)| r.intersects(rect)).map(|(i, _)| *i).collect(), mods);
+    }
+}
+
+/// The headers of the grid, C1… above the columns and L1… left of the rows, over the pasteboard
+/// around the paper: each picks its whole column or row.
+fn headers(ui: &mut egui::Ui, d: &mut Dialog, cells: &[Value], page: egui::Rect, to_screen: &dyn Fn(f64, f64) -> egui::Pos2) {
+    let t = Tokens::get(ui.ctx());
+    let columns = slots::columns(d);
+    let picked = slots::selection(d);
+    let screen = |cell: &Value| {
+        let trim = rect_of(&cell["trim"])?;
+        Some(egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1)))
+    };
+    for cell in cells {
+        let Some(slot) = cell["slot"].as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_sub(1)) else { continue };
+        let Some(r) = screen(cell) else { continue };
+        let first_row = slot < columns;
+        let first_column = slot % columns == 0;
+        if first_row {
+            let rect = egui::Rect::from_min_max(egui::pos2(r.left(), page.top() - 22.0), egui::pos2(r.right(), page.top() - 2.0));
+            header(ui, &t, rect, Line::Column(slot), &picked, columns, d);
+        }
+        if first_column {
+            let rect = egui::Rect::from_min_max(egui::pos2(page.left() - 24.0, r.top()), egui::pos2(page.left() - 2.0, r.bottom()));
+            header(ui, &t, rect, Line::Row(slot / columns), &picked, columns, d);
+        }
+    }
+}
+
+/// One header: its name "C2" or "L3" (also what screen readers say), lit when its whole line is
+/// picked.
+fn header(ui: &mut egui::Ui, t: &Tokens, rect: egui::Rect, line: Line, picked: &[usize], columns: usize, d: &mut Dialog) {
+    let (text, id, whole): (String, _, Vec<usize>) = match line {
+        Line::Column(c) => (
+            format!("C{}", c + 1),
+            egui::Id::unique(("print-preview-header", "column", c)),
+            (0..slots::count(d)).filter(|i| i % columns == c).collect(),
+        ),
+        Line::Row(r) => {
+            (format!("L{}", r + 1), egui::Id::unique(("print-preview-header", "row", r)), (0..slots::count(d)).filter(|i| i / columns == r).collect())
+        }
+    };
+    let on = !whole.is_empty() && whole.iter().all(|i| picked.contains(i));
+    let resp = ui.interact(rect, id, egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &text));
+    let hint = match line {
+        Line::Column(c) => i18n::fmt(tl!("Pick column {n}"), &[("n", &(c + 1).to_string())]),
+        Line::Row(r) => i18n::fmt(tl!("Pick row {n}"), &[("n", &(r + 1).to_string())]),
+    };
+    let resp = resp.on_hover_text(hint);
+    let bg = if on {
+        t.tool_active
+    } else if resp.hovered() {
+        t.hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, bg);
+    // Narrow columns of a big grid keep the control and lose the text.
+    if rect.width() >= 14.0 {
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, &text, theme::semibold(10.0), if on { t.text_strong } else { t.text_dim });
+    }
+    if resp.has_focus() {
+        painter.rect_stroke(rect.expand(1.0), 3.0, egui::Stroke::new(2.0, t.accent_strong), egui::StrokeKind::Outside);
+    }
+    if resp.clicked() {
+        let mods = ui.input(|i| i.modifiers);
+        slots::line(d, line, mods);
+        resp.request_focus();
+    }
 }
 
 /// The art of `sheet`: each slot that prints a page, or the page's one piece without imposition.
@@ -286,21 +431,43 @@ fn printed(app: &VectorcraftApp, layers: PrintLayers) -> Option<vectorcraft_doc:
     Some(doc)
 }
 
+/// What a slot did this frame.
+struct SlotOut {
+    clicked: bool,
+    secondary: bool,
+    drag: Drag,
+}
+
 /// Slot `cell` of the sheet: a control screen readers name ("Slot 2, page 9, error: page doesn't
 /// exist"), with the Imposition tool its page number large over the art and its name in a corner,
-/// and an error border, icon and text when it asks for a page that doesn't exist → (clicked,
-/// clicked with the secondary button).
-fn slot(ui: &mut egui::Ui, d: &Dialog, cell: &Value, to_screen: &dyn Fn(f64, f64) -> egui::Pos2) -> (bool, bool) {
+/// and an error border, icon and text when it asks for a page that doesn't exist. When slots can be
+/// picked (`picking`) a click picks it (Shift, Ctrl as [`slots::click`] says) and a drag from it
+/// draws the sheet's box; it keeps the arrow keys while it has the focus.
+fn slot(ui: &mut egui::Ui, d: &mut Dialog, cell: &Value, to_screen: &dyn Fn(f64, f64) -> egui::Pos2, picking: bool) -> SlotOut {
     let t = Tokens::get(ui.ctx());
-    let Some(trim) = rect_of(&cell["trim"]) else { return (false, false) };
+    let none = SlotOut { clicked: false, secondary: false, drag: Drag::default() };
+    let Some(trim) = rect_of(&cell["trim"]) else { return none };
     let rect = egui::Rect::from_min_max(to_screen(trim.x0, trim.y0), to_screen(trim.x1, trim.y1));
     let number = cell["slot"].as_u64().unwrap_or(0);
     let missing = cell["missing"].as_bool().unwrap_or(false);
     let page = cell["page"].as_u64().or_else(|| missing.then(|| asked_page(d, number)));
     let selected = d.fields.get(SELECTED).and_then(Value::as_array).is_some_and(|s| s.iter().any(|i| i.as_u64() == number.checked_sub(1)));
     let label = slot_label(number, page, missing, selected);
-    let resp = ui.interact(rect, egui::Id::unique(("print-preview-slot", number)), egui::Sense::click());
+    let sense = if picking { egui::Sense::click_and_drag() } else { egui::Sense::click() };
+    let resp = ui.interact(rect, slot_id(number), sense);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label));
+    if picking && resp.has_focus() {
+        // The arrow keys are the walk between slots, not the focus's.
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, filter));
+    }
+    if picking && resp.clicked() {
+        let mods = ui.input(|i| i.modifiers);
+        if let Some(slot) = number.checked_sub(1).and_then(|n| usize::try_from(n).ok()) {
+            slots::click(d, slot, mods);
+        }
+        resp.request_focus();
+    }
     let painter = ui.painter().with_clip_rect(rect.expand(3.0));
     let impose = d.str(TOOL) == "impose";
     // Small slots (a 20 × 25 grid) skip the outlines and names: hundreds of them each frame.
@@ -329,7 +496,7 @@ fn slot(ui: &mut egui::Ui, d: &Dialog, cell: &Value, to_screen: &dyn Fn(f64, f64
     if resp.has_focus() {
         ui.painter().rect_stroke(rect.expand(1.0), 2.0, egui::Stroke::new(2.0, t.accent_strong), egui::StrokeKind::Outside);
     }
-    (resp.clicked(), resp.secondary_clicked())
+    SlotOut { clicked: resp.clicked(), secondary: resp.secondary_clicked(), drag: Drag { dragging: resp.dragged(), stopped: resp.drag_stopped() } }
 }
 
 /// The page slot `number` (1-based) asks for in the settings (`imposition.pages`; 1 when it has

@@ -602,3 +602,308 @@ fn undo_keeps_the_last_hundred_changes() {
     assert!(super::print_preview::undo(d));
     assert_eq!(d.fields["__undo"].as_array().unwrap().len(), 99);
 }
+
+// ---------- picking each slot's page, the keys and Undo ----------
+
+/// [`harness`] that also runs the app's shortcuts before the dialogs, as the app does each frame.
+fn app_harness(app: VectorcraftApp) -> Harness {
+    let mut fonts = false;
+    let mut h = egui_kittest::Harness::builder().with_size(SCREEN).build_ui_state(
+        move |ui, app: &mut VectorcraftApp| {
+            if !std::mem::replace(&mut fonts, true) {
+                theme::install_fonts(ui.ctx());
+                return;
+            }
+            crate::shortcuts::handle(app, ui.ctx());
+            super::show(app, ui.ctx());
+        },
+        app,
+    );
+    h.run_steps(3);
+    h
+}
+
+/// The window with the Imposition tool and `imposition`, drawn with the app's shortcuts running.
+fn pick_harness(n: u32, imposition: Value) -> (Harness, Jobs) {
+    let (mut app, jobs) = app(n);
+    app.run("ui.printPreview", json!({})).unwrap();
+    dialog_set(&mut app, "imposition", imposition);
+    dialog_set(&mut app, "__tool", json!("impose"));
+    (app_harness(app), jobs)
+}
+
+fn picked(h: &Harness) -> Value {
+    h.state().ui.dialog.as_ref().unwrap().fields["__selected"].clone()
+}
+
+fn pages_of(h: &Harness) -> Value {
+    imposition(h).get("pages").cloned().unwrap_or(json!([]))
+}
+
+fn slot_node<'a>(h: &'a Harness, n: u32) -> egui_kittest::Node<'a> {
+    h.get_by_label_contains(Box::leak(format!("Slot {n},").into_boxed_str()))
+}
+
+fn sheet_page(h: &Harness) -> egui::Rect {
+    h.ctx.data(|m| m.get_temp::<egui::Rect>(egui::Id::unique(super::print_preview::PAGE_RECT))).expect("the sheet is drawn")
+}
+
+/// A fingerprint of the active document: its revision and everything it holds.
+fn document_of(h: &Harness) -> (u64, String) {
+    let st = h.state().session.active().unwrap();
+    (st.revision, serde_json::to_string(&*st.doc).unwrap())
+}
+
+#[test]
+fn click_shift_ctrl_and_box_select_slots() {
+    let (mut h, _) = pick_harness(3, json!({"columns": 3, "rows": 3, "fill": "custom"}));
+    // A click picks one; Shift-click the rectangle from it; Ctrl-click adds and takes away.
+    slot_node(&h, 1).click();
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0]));
+    slot_node(&h, 5).click_modifiers(egui::Modifiers::SHIFT);
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0, 1, 3, 4]), "the rectangle from slot 1 to slot 5");
+    slot_node(&h, 9).click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0, 1, 3, 4, 8]));
+    slot_node(&h, 1).click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([1, 3, 4, 8]), "Ctrl-click takes one away");
+    let _ = h.get_by_label("Slot 2, page 1, selected");
+    // A drag from the paper's corner over the top row draws a box and picks what it touches.
+    let (from, to) = (sheet_page(&h).min + egui::vec2(3.0, 3.0), slot_node(&h, 3).rect().center());
+    h.hover_at(from);
+    h.run_steps(1);
+    h.drag_at(from);
+    h.run_steps(1);
+    for step in [0.3, 0.6, 1.0] {
+        h.hover_at(from.lerp(to, step));
+        h.run_steps(1);
+    }
+    h.drop_at(to);
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0, 1, 2]), "the box touched the top row");
+    // Select All picks the lot; none of this changes a page.
+    h.get_by_label("Select all").click();
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0, 1, 2, 3, 4, 5, 6, 7, 8]));
+    assert_eq!(undo_len(&h), 0, "picking slots changes no page");
+    h.check_accessibility();
+}
+
+#[test]
+fn column_and_row_headers_select_a_whole_line() {
+    let (mut h, _) = pick_harness(3, json!({"columns": 3, "rows": 2, "fill": "custom"}));
+    h.get_by_label("C2").click();
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([1, 4]), "column 2");
+    h.get_by_label("L2").click();
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([3, 4, 5]), "row 2");
+    h.get_by_label("C1").click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0, 3, 4, 5]), "Ctrl adds the column to the row");
+    h.get_by_label("L1").click();
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0, 1, 2]));
+    // Only with Choose per slot.
+    let (h, _) = pick_harness(3, json!({"columns": 3, "rows": 2, "fill": "sequence"}));
+    assert!(h.query_by_label("C2").is_none() && h.query_by_label("L1").is_none(), "no headers in another fill");
+    // The page buttons name the pages by number and artboard.
+    let (mut h, _) = pick_harness(3, json!({"columns": 3, "rows": 2, "fill": "custom"}));
+    let name = h.state().session.active().unwrap().doc.artboards[1].name.clone();
+    h.get_by_label("C1").click();
+    h.run_steps(2);
+    h.get_by_label(&format!("2 · {name}")).click();
+    h.run_steps(2);
+    assert_eq!(pages_of(&h), json!([2, 1, 1, 2]), "page 2 in column 1: slots 1 and 4 (slots 2 and 3 filled with 1)");
+    assert_eq!(undo_len(&h), 1);
+    for (i, ab) in h.state().session.active().unwrap().doc.artboards.iter().enumerate() {
+        let _ = h.get_by_label(&format!("{} · {}", i + 1, ab.name));
+    }
+    assert_eq!(crate::i18n::tr(pt(), "Select all"), "Selecionar todas");
+    assert_eq!(crate::i18n::tr(pt(), "Slots"), "Casas");
+}
+
+#[test]
+fn number_keys_put_that_page_and_refuse_one_that_does_not_exist() {
+    let (mut h, _) = pick_harness(3, json!({"columns": 2, "rows": 2, "fill": "custom"}));
+    slot_node(&h, 2).click();
+    h.run_steps(2);
+    h.key_press(egui::Key::Num3);
+    h.run_steps(2);
+    assert_eq!(pages_of(&h), json!([1, 3]), "page 3 in slot 2, slot 1 before it filled with 1");
+    assert_eq!(undo_len(&h), 1);
+    let cells = preview_of(&mut h)["sheets"][0]["cells"].clone();
+    assert_eq!((cells[0]["page"].clone(), cells[1]["page"].clone(), cells[2]["page"].clone()), (json!(1), json!(3), json!(1)));
+    // A page the document doesn't have changes nothing, and says so where a screen reader hears it.
+    h.key_press(egui::Key::Num4);
+    h.run_steps(2);
+    assert_eq!(pages_of(&h), json!([1, 3]));
+    assert_eq!(undo_len(&h), 1, "a refused number keeps nothing for Undo");
+    let notice = h.get_by_label("Page 4 doesn't exist: the document has 3 pages");
+    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Assertive, "announced as it appears");
+    assert_eq!(h.state().ui.status, "Page 4 doesn't exist: the document has 3 pages", "and in the status bar");
+    h.key_press(egui::Key::Num9);
+    h.run_steps(2);
+    assert_eq!(pages_of(&h), json!([1, 3]));
+    // The next accepted key clears the notice; the same page again changes nothing.
+    h.key_press(egui::Key::Num3);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("doesn't exist: the document").is_none());
+    assert_eq!(undo_len(&h), 1, "slot 2 already prints page 3");
+    // Ctrl+A picks every slot, then 2 puts page 2 in all.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    assert_eq!(picked(&h), json!([0, 1, 2, 3]));
+    h.key_press(egui::Key::Num2);
+    h.run_steps(2);
+    assert_eq!(pages_of(&h), json!([2, 2, 2, 2]));
+    assert_eq!(undo_len(&h), 2);
+    // Nothing picked, but the keyboard on slot 2: the key acts on that slot.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__selected".into(), json!([]));
+    h.run_steps(2);
+    h.key_press(egui::Key::Num1);
+    h.run_steps(2);
+    assert_eq!(pages_of(&h), json!([2, 1, 2, 2]));
+    // Nothing picked and the keyboard on no slot: it says to pick first.
+    let (mut h, _) = pick_harness(3, json!({"columns": 2, "rows": 2, "fill": "custom"}));
+    h.key_press(egui::Key::Num2);
+    h.run_steps(2);
+    let _ = h.get_by_label("Pick the slots first");
+    assert_eq!(pages_of(&h), json!([]));
+    assert_eq!(crate::i18n::tr(pt(), "Pick the slots first"), "Escolha as casas primeiro");
+    let one =
+        crate::i18n::trn(pt(), 1, "Page {page} doesn't exist: the document has {n} page", "Page {page} doesn't exist: the document has {n} pages");
+    assert_eq!(crate::i18n::fmt(&one, &[("page", "4")]), "A página 4 não existe: o documento tem 1 página");
+}
+
+#[test]
+fn ctrl_z_undoes_imposition_changes_one_at_a_time_and_not_the_document() {
+    let (mut h, _) = pick_harness(3, json!({"columns": 2, "rows": 2}));
+    let document = document_of(&h);
+    let mut states = vec![imposition(&h)];
+    type_into(&mut h, "Columns:", "3");
+    states.push(imposition(&h));
+    h.get_by_label("Choose per slot").click();
+    h.run_steps(3);
+    states.push(imposition(&h));
+    slot_node(&h, 2).click();
+    h.run_steps(2);
+    h.key_press(egui::Key::Num2);
+    h.run_steps(2);
+    states.push(imposition(&h));
+    h.key_press(egui::Key::Num3);
+    h.run_steps(2);
+    states.push(imposition(&h));
+    assert_eq!(states.iter().map(|s| s["columns"].clone()).collect::<Vec<_>>(), [2, 3, 3, 3, 3], "{states:?}");
+    assert_eq!(undo_len(&h), 4, "each change kept its own entry");
+    // Ctrl+Z takes them back one at a time, the last first.
+    for want in states.iter().rev().skip(1) {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(3);
+        assert_eq!(&imposition(&h), want);
+    }
+    assert_eq!(undo_len(&h), 0);
+    // With nothing left to undo it does nothing, and the document is as it was all along.
+    for _ in 0..3 {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(3);
+    }
+    assert_eq!(imposition(&h), states[0]);
+    assert_eq!(document_of(&h), document, "the document's own Undo never ran");
+    assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND), "and the window is still open");
+}
+
+#[test]
+fn everything_works_from_the_keyboard() {
+    let (mut h, jobs) = pick_harness(3, json!({"columns": 2, "rows": 2, "fill": "custom"}));
+    // Tab reaches the slots.
+    let mut found = false;
+    for _ in 0..120 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        if h.query_all_by_label_contains("Slot 1,").any(|n| n.is_focused()) {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "Tab reaches slot 1");
+    // An arrow walks to slot 2 and picks it; 2 puts page 2 there.
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(picked(&h), json!([1]));
+    assert!(slot_node(&h, 2).is_focused(), "the focus went with it");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(picked(&h), json!([3]), "down from slot 2 is slot 4");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(picked(&h), json!([3]), "the walk stops at the edge");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+    h.run_steps(3);
+    assert_eq!(picked(&h), json!([2, 3]), "Shift extends");
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(picked(&h), json!([0]), "up from slot 3 is slot 1");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    h.key_press(egui::Key::Num2);
+    h.run_steps(2);
+    assert_eq!(pages_of(&h), json!([1, 2]));
+    h.check_accessibility();
+    // Ctrl+P prints the sheet with the slot changed, and nothing else in the app took the key.
+    assert!(jobs.borrow().is_empty());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+    h.run_steps(3);
+    assert_eq!(jobs.borrow().len(), 1, "printed once");
+    assert!(h.state().ui.dialog.is_none(), "and the window closed");
+    let saved = &h.state().session.active().unwrap().doc.print_setup.clone().expect("the settings are kept with the document");
+    assert_eq!(saved["imposition"]["pages"], json!([1, 2]));
+}
+
+#[test]
+fn a_gap_on_a_one_by_one_grid_keeps_nothing_for_undo() {
+    let (mut app, _) = app(3);
+    app.run("ui.printPreview", json!({})).unwrap();
+    dialog_set(&mut app, "__tool", json!("impose"));
+    let mut h = harness(app);
+    type_into(&mut h, "H gap:", "5");
+    assert_eq!(undo_len(&h), 0, "the grid stays off: there is nothing to restore");
+    assert_eq!(imposition(&h), Value::Null);
+    // Turning it on and off again does keep an entry each.
+    type_into(&mut h, "Columns:", "2");
+    assert_eq!(undo_len(&h), 1);
+    type_into(&mut h, "H gap:", "5");
+    assert_eq!(undo_len(&h), 2);
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!(imposition(&h)["gapX"], 0.0, "Undo takes the gap back");
+}
+
+#[test]
+fn scrubbing_a_number_is_one_undo_entry() {
+    let (mut h, _) = bar_harness(3, json!({"columns": 2, "rows": 2}));
+    let at = h.get_by_role_and_label(egui::accesskit::Role::Label, "Rows:").rect().center();
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    let mut seen = vec![];
+    for k in 1..=10 {
+        h.hover_at(at + egui::vec2(8.0 * k as f32, 0.0));
+        h.run_steps(1);
+        seen.push(imposition(&h)["rows"].as_u64().unwrap());
+    }
+    h.drop_at(at + egui::vec2(80.0, 0.0));
+    h.run_steps(3);
+    let rows = imposition(&h)["rows"].as_u64().unwrap();
+    assert!(rows >= 5, "the drag stepped it up: {seen:?}");
+    assert!(seen.windows(2).filter(|w| w[0] != w[1]).count() >= 3, "through several values on the way: {seen:?}");
+    assert_eq!(undo_len(&h), 1, "one entry for the whole drag");
+    h.get_all_by_label("Undo").next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(imposition(&h)["rows"], 2, "one Undo takes the whole drag back");
+    assert_eq!(undo_len(&h), 0);
+}

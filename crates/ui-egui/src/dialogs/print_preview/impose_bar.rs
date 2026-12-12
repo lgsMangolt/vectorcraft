@@ -14,14 +14,16 @@
 //!
 //! The window computes nothing of this: how much fits comes from `print.imposition.most`, how many
 //! sheets and empty slots from `print.preview`. Every change goes through [`edit`], which keeps the
-//! imposition it replaces on the Undo stack (`__undo`).
+//! imposition it replaces on the Undo stack (`__undo`): a change that alters nothing that prints
+//! (a gap typed on a 1 × 1 grid, which stays off) keeps nothing, and a number scrubbed by dragging
+//! its label is one entry however many steps the drag passes.
 
 use serde_json::{Value, json};
 use vectorcraft_doc::Unit;
 use vectorcraft_pdf::{Choice, Imposition, ImpositionFill, MAX_GAP, MAX_GRID};
 
 use super::super::print;
-use super::{TOOL, UNDO, push_undo, ring, undo};
+use super::{NOTICE, TOOL, UNDO, push_undo, ring, slots, undo};
 use crate::state::Dialog;
 use crate::theme::{self, Tokens};
 use crate::{VectorcraftApp, i18n, widgets};
@@ -105,21 +107,35 @@ fn alert_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 }
 
 /// The imposition the dialog holds: its `imposition` field, else the default grid (1 × 1).
-fn current(d: &Dialog) -> Imposition {
+pub(super) fn current(d: &Dialog) -> Imposition {
     d.fields.get("imposition").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
+/// Where the frame of a scrub that already put an entry on the Undo stack is kept (egui memory).
+fn drag_key() -> egui::Id {
+    egui::Id::unique("print-preview-scrub-undo")
+}
+
 /// Change the imposition with `f`: when that changes it, the one it replaces goes on the Undo stack
-/// ([`push_undo`]). A grid of 1 × 1 turns imposition off: the field is removed. Returns whether it
-/// changed.
-fn edit(d: &mut Dialog, f: impl FnOnce(&mut Imposition)) -> bool {
+/// ([`push_undo`]). A grid of 1 × 1 turns imposition off: the field is removed, and a change to a
+/// grid that is off and stays off (a gap on a 1 × 1 grid) changes nothing and keeps nothing. The
+/// values of one scrub (a drag on a number's label) are one entry: the first keeps what it
+/// replaces. Returns whether it changed.
+pub(super) fn edit(ctx: &egui::Context, d: &mut Dialog, f: impl FnOnce(&mut Imposition)) -> bool {
     let was = current(d);
     let mut now = was.clone();
     f(&mut now);
-    if now == was {
+    if now == was || !(was.active() || now.active()) {
         return false;
     }
-    push_undo(d);
+    let scrubbing = matches!(crate::scrub::phase(ctx), crate::scrub::Phase::Dragging | crate::scrub::Phase::Released);
+    let kept = scrubbing && ctx.data(|m| m.get_temp::<bool>(drag_key())).unwrap_or(false);
+    if !kept {
+        push_undo(d);
+    }
+    if scrubbing {
+        ctx.data_mut(|m| m.insert_temp(drag_key(), true));
+    }
     if now.active() {
         if let Ok(v) = serde_json::to_value(&now) {
             d.fields.insert("imposition".into(), v);
@@ -128,6 +144,21 @@ fn edit(d: &mut Dialog, f: impl FnOnce(&mut Imposition)) -> bool {
         d.fields.remove("imposition");
     }
     true
+}
+
+/// Once a scrub is over: when the drag came back to where it began (Escape, or dragged back) its one
+/// entry restores nothing, so it goes.
+fn settle_scrub(ctx: &egui::Context, d: &mut Dialog) {
+    if crate::scrub::phase(ctx) != crate::scrub::Phase::Idle || !ctx.data(|m| m.get_temp::<bool>(drag_key())).unwrap_or(false) {
+        return;
+    }
+    ctx.data_mut(|m| m.remove::<bool>(drag_key()));
+    let now = d.fields.get("imposition").cloned().unwrap_or(Value::Null);
+    if let Some(stack) = d.fields.get_mut(UNDO).and_then(Value::as_array_mut)
+        && stack.last().is_some_and(|before| *before == now)
+    {
+        stack.pop();
+    }
 }
 
 /// `print.imposition.most` for `settings` (columns and rows of the most that fit), kept until the
@@ -149,9 +180,11 @@ fn most_of(app: &mut VectorcraftApp, ctx: &egui::Context, settings: &Value) -> O
     v
 }
 
-/// The bar (with the Imposition tool) and, whatever the tool, the band when the grid doesn't fit.
+/// The bar (with the Imposition tool) and, whatever the tool, the band when the grid doesn't fit
+/// and the notice of what the keyboard refused.
 pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let ctx = ui.ctx().clone();
+    settle_scrub(&ctx, d);
     let settings = print::settings(d);
     let preview = print::preview_of(app, &ctx, &settings);
     let most = most_of(app, &ctx, &settings);
@@ -159,16 +192,36 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) 
     if bar {
         grid_row(ui, d, most);
         pages_row(ui, d, &preview);
+        if current(d).active() && current(d).fill == ImpositionFill::Custom {
+            slots::row(app, ui, d);
+        }
     }
     if matches!(print_state(&preview), PrintState::Blocked) {
         band(ui, d, most);
     } else if bar {
         ui.add_space(4.0);
     }
+    notice(ui, d);
+}
+
+/// What the keyboard refused (`__notice`), in the warning colour and announced as it appears.
+fn notice(ui: &mut egui::Ui, d: &Dialog) {
+    let text = d.str(NOTICE);
+    if text.is_empty() {
+        return;
+    }
+    let t = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+        super::super::print_summary::paint_alert(ui.painter(), rect, t.warning);
+        let label = ui.add(egui::Label::new(egui::RichText::new(text).color(t.warning).size(12.5)).selectable(false));
+        ui.ctx().accesskit_node_builder(label.id, |n| n.set_live(egui::accesskit::Live::Assertive));
+    });
+    ui.add_space(4.0);
 }
 
 /// A row's title at its left, wide enough for both rows to line up.
-fn row_title(ui: &mut egui::Ui, text: &str) {
+pub(super) fn row_title(ui: &mut egui::Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     ui.allocate_ui_with_layout(egui::vec2(64.0, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(64.0);
@@ -190,7 +243,7 @@ fn grid_row(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
             if let Some(v) = widgets::range_field(ui, ("print-preview-grid", id), f64::from(value), 1.0..=f64::from(MAX_GRID), "", 0, 52.0)
                 && v.is_finite()
             {
-                edit(d, |i| set(i, v.round().clamp(1.0, f64::from(MAX_GRID)) as u32));
+                edit(ui.ctx(), d, |i| set(i, v.round().clamp(1.0, f64::from(MAX_GRID)) as u32));
             }
             ui.add_space(6.0);
         }
@@ -206,7 +259,7 @@ fn grid_row(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
                 && mm != shown
             {
                 // Whole millimetres, kept in points, never past what the engine takes.
-                edit(d, |i| set(i, Unit::Millimeters.to_pt(mm.round()).clamp(0.0, MAX_GAP)));
+                edit(ui.ctx(), d, |i| set(i, Unit::Millimeters.to_pt(mm.round()).clamp(0.0, MAX_GAP)));
             }
             ui.label(egui::RichText::new("mm").color(Tokens::get(ui.ctx()).text_dim));
             ui.add_space(6.0);
@@ -220,7 +273,7 @@ fn grid_row(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
         if r.clicked()
             && let Some((c, rows)) = most
         {
-            edit(d, |i| {
+            edit(ui.ctx(), d, |i| {
                 i.columns = c;
                 i.rows = rows;
             });
@@ -243,7 +296,7 @@ fn pages_row(ui: &mut egui::Ui, d: &mut Dialog, preview: &Result<Value, String>)
                 let r = ui.add(egui::Button::selectable(on, text).min_size(egui::vec2(0.0, 24.0)));
                 ring(ui, &r);
                 if r.clicked() && !on {
-                    edit(d, |i| i.fill = *fill);
+                    edit(ui.ctx(), d, |i| i.fill = *fill);
                 }
             }
         });
@@ -314,7 +367,7 @@ fn band(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
                     let use_it = widgets::flat_button_fit(ui, &name, 72.0);
                     ring(ui, &use_it);
                     if use_it.clicked() {
-                        edit(d, |i| {
+                        edit(ui.ctx(), d, |i| {
                             i.columns = mc;
                             i.rows = mr;
                         });

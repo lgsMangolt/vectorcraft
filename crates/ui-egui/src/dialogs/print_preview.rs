@@ -11,13 +11,19 @@
 //! dialog, sections' settings included (`imposition.columns`), plus its own: `__from` (`print` or
 //! `menu`), `__tool` (`select`, `impose`, `marks` or `zoom`; at first `impose` with imposition on,
 //! else `select`), `__zoom` (`page`, `width`, `50`, `100` or `200`), `__sheet` (the sheet shown,
-//! 0-based), `__selected` (0-based slots) and `__undo` (earlier `imposition` values, at most 100).
+//! 0-based), `__selected` (0-based slots), `__anchor` (the slot a Shift-click measures from),
+//! `__notice` (what the keyboard refused, announced) and `__undo` (earlier `imposition` values, at
+//! most 100).
 //!
 //! With the Imposition tool the sheet has the Imposition bar above it ([`impose_bar`]: the grid, the
 //! gaps, Most That Fits, the fill and Undo), and when the grid doesn't fit the paper a red band
 //! (Use C × R, Undo) and a Print button that is off ("Doesn't fit the sheet"); a slot asking for a
-//! page that doesn't exist makes it "Print anyway (1 problem)". Every change the Imposition bar makes to the `imposition`
-//! field goes through [`push_undo`], which keeps the one it replaces on `__undo`.
+//! page that doesn't exist makes it "Print anyway (1 problem)". With the fill Choose per slot the
+//! slots are picked and given their pages ([`slots`]) by mouse or keys. Every change to the
+//! `imposition` field, the bar's and the slots', goes through [`push_undo`], which keeps the one it
+//! replaces on `__undo`; Ctrl+Z ([`undo`]) takes them back one at a time and never reaches the
+//! document, whose shortcuts sleep while the window is open. Ctrl+P prints, Page Up and Page Down
+//! change sheet, Escape closes.
 //!
 //! Close and Escape (`ui.dialog.cancel`, [`close`]) go back to the Print dialog with the fields as
 //! they are when it was opened from there; opened from the menu they keep the settings with the
@@ -26,6 +32,7 @@
 
 mod impose_bar;
 mod sheet;
+mod slots;
 
 use serde_json::{Value, json};
 use vectorcraft_pdf::{Choice, Media, Orientation, PrintSettings};
@@ -47,11 +54,13 @@ const TOOL: &str = "__tool";
 const ZOOM: &str = "__zoom";
 const SHEET: &str = "__sheet";
 const SELECTED: &str = "__selected";
+const ANCHOR: &str = "__anchor";
+const NOTICE: &str = "__notice";
 const UNDO: &str = "__undo";
 /// The most earlier `imposition` values `__undo` keeps.
 const UNDO_LIMIT: usize = 100;
 /// The fields only the window has, which the Print dialog leaves out.
-const OWN: [&str; 5] = [FROM, TOOL, ZOOM, SELECTED, UNDO];
+const OWN: [&str; 7] = [FROM, TOOL, ZOOM, SELECTED, ANCHOR, NOTICE, UNDO];
 
 /// The tools: field value, name, key and icon.
 const TOOLS: [(&str, &str, egui::Key, &str); 4] = [
@@ -95,12 +104,14 @@ fn open_from(d: &mut Dialog, from: &str) {
     d.fields.insert(ZOOM.into(), json!(ZOOMS[0].0));
     d.fields.entry(SHEET).or_insert(json!(0));
     d.fields.insert(SELECTED.into(), json!([]));
+    d.fields.remove(ANCHOR);
+    d.fields.remove(NOTICE);
     d.fields.insert(UNDO.into(), json!([]));
 }
 
 /// Keep the `imposition` as it is now (`null` when off) on the Undo stack (`__undo`), before a change
-/// to it; the oldest goes past [`UNDO_LIMIT`]. Every change the Imposition bar makes to the
-/// imposition calls this first; changes to the slots' pages are to call it too (not yet).
+/// to it; the oldest goes past [`UNDO_LIMIT`]. Every change to the imposition, the Imposition bar's
+/// and the slots' pages, calls this first (through `impose_bar::edit`).
 pub(super) fn push_undo(d: &mut Dialog) {
     let now = d.fields.get("imposition").cloned().unwrap_or(Value::Null);
     let stack = d.fields.entry(UNDO).or_insert_with(|| json!([]));
@@ -193,10 +204,10 @@ fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
     let shown = print::preview_of(app, ctx, &print::settings(&d));
     let pv: &Result<Value, String> = &shown;
     let sheets = pv.as_ref().ok().and_then(|v| v["sheets"].as_array()).map(Vec::as_slice).unwrap_or_default();
-    keys(ctx, &mut d, sheets.len());
+    slots::prune(&mut d);
+    let mut act = keys(ctx, app, &mut d, sheets.len()).then_some(Act::Print);
     let index = (d.f64(SHEET, 0.0).max(0.0) as usize).min(sheets.len().saturating_sub(1));
     let state = impose_bar::print_state(pv);
-    let mut act = None;
     let outer = ctx.content_rect().shrink(EDGE);
     let inner = (outer.size() - egui::Vec2::splat(2.0 * f32::from(MARGIN) + 2.0)).max(egui::vec2(200.0, 200.0));
     let dim = super::modal::backdrop();
@@ -255,11 +266,17 @@ fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
     }
 }
 
-/// Page Up and Page Down step through the sheets; S, I, C and Z pick the tools (not while a field
-/// takes the keys).
-fn keys(ctx: &egui::Context, d: &mut Dialog, sheets: usize) {
-    if ctx.egui_wants_keyboard_input() {
-        return;
+/// The keys of the window, unless a text field or an open list takes them: Page Up and Page Down
+/// step through the sheets; S, I, C and Z pick the tools; Ctrl+Z undoes the last change to the
+/// imposition (`__undo`, never the document); the slots' keys ([`slots::keys`]); Ctrl+P → whether
+/// to print. The Print dialog's and the document's shortcuts don't run while the window is open.
+fn keys(ctx: &egui::Context, app: &mut VectorcraftApp, d: &mut Dialog, sheets: usize) -> bool {
+    if ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+        return false;
+    }
+    let pressed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })));
+    if pressed {
+        d.fields.remove(NOTICE);
     }
     let at = d.f64(SHEET, 0.0).max(0.0) as usize;
     let (up, down) =
@@ -275,6 +292,11 @@ fn keys(ctx: &egui::Context, d: &mut Dialog, sheets: usize) {
             d.fields.insert(TOOL.into(), json!(tool));
         }
     }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+        undo(d);
+    }
+    slots::keys(ctx, app, d);
+    ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P))
 }
 
 /// The ring a control the keyboard is on gets.

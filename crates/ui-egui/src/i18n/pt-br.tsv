@@ -6475,3 +6475,13 @@ swatch	Yellow Green	Verde-amarelado
 	The {columns} × {rows} grid doesn't fit: this sheet holds at most {most_columns} × {most_rows}	A grade {columns} × {rows} não cabe: nesta folha cabem no máximo {most_columns} × {most_rows}
 	The {columns} × {rows} grid doesn't fit this sheet	A grade {columns} × {rows} não cabe nesta folha
 	Use {columns} × {rows}	Usar {columns} × {rows}
+	Slots	Casas
+	Select all	Selecionar todas
+	Picks every slot (Ctrl+A)	Escolhe todas as casas (Ctrl+A)
+	Pick slots, then a page	Escolha as casas e depois uma página
+@plural	{n} slot picked|{n} slots picked	{n} casa escolhida|{n} casas escolhidas
+	Put page {n} in the slots picked	Põe a página {n} nas casas escolhidas
+	Pick column {n}	Escolhe a coluna {n}
+	Pick row {n}	Escolhe a linha {n}
+@plural	Page {page} doesn't exist: the document has {n} page|Page {page} doesn't exist: the document has {n} pages	A página {page} não existe: o documento tem {n} página|A página {page} não existe: o documento tem {n} páginas
+	Pick the slots first	Escolha as casas primeiro
