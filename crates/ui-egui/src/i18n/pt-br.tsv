@@ -342,7 +342,7 @@
 	CMYK Color	Cor CMYK
 	CMYK colours print with their own values; off, they go through the colour settings too.	Cores CMYK imprimem com seus próprios valores; desativado, elas também passam pelas configurações de cor.
 	CSS Properties	Propriedades CSS
-	Can't print these settings: see the Summary	Não é possível imprimir estas configurações: veja o Resumo
+	Can't print these settings: see Issues	Não é possível imprimir estas configurações: veja Problemas
 	Cancel	Cancelar
 	Cancel Key Object	Cancelar Objeto-Chave
 	Canvas Color	Cor da Tela
@@ -6503,3 +6503,10 @@ swatch	Yellow Green	Verde-amarelado
 	Resize from the bottom side	Redimensionar pelo lado inferior
 	Resize from the bottom right corner	Redimensionar pelo canto inferior direito
 	Tiling places the pages: turn it off to move or resize the art here	O lado a lado posiciona as páginas: desligue-o para mover ou redimensionar a arte aqui
+	Layout	Layout
+	Prepress	Pré-impressão
+	Issues	Problemas
+	No problems	Sem problemas
+@plural	{n} problem|{n} problems	{n} problema|{n} problemas
+	Tab {name}, {n} of {count}	Aba {name}, {n} de {count}
+	Tab {name}, {n} of {count}, selected	Aba {name}, {n} de {count}, selecionada

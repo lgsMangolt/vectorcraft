@@ -582,11 +582,14 @@ pub(super) fn marks_and_bleeds(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut 
         ] {
             for (i, p, label) in pair {
                 ui.label(label);
-                match document {
-                    Some(b) => {
-                        ui.add_enabled_ui(false, |ui| widgets::num_field(ui, p, b.get(i).copied(), unit, 80.0));
-                    }
-                    None => length(ui, d, p, unit, true),
+                // Named by their labels: in the grid's own cells the labels don't name them.
+                let (value, enabled) = match document {
+                    Some(b) => (b.get(i).copied(), false),
+                    None => (get(d, p).as_f64(), true),
+                };
+                let typed = ui.add_enabled_ui(enabled, |ui| widgets::num_field_named(ui, p, Some(label), value, unit, 80.0)).inner;
+                if let Some(x) = typed.filter(|_| enabled) {
+                    set(d, p, json!(x));
                 }
             }
             ui.end_row();

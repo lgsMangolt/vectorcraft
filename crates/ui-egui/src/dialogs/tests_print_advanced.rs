@@ -1,5 +1,6 @@
-//! The Print dialog's Advanced and Color Management options and the Print Tiling tool's placement
-//! in it: they draw, label, save with the document and move with the preview.
+//! The Print dialog's options that were Advanced (now on Composite and Prepress) and Color
+//! Management (the Color tab), and the Print Tiling tool's placement in it: they draw, label, save
+//! with the document and move with the preview.
 
 use serde_json::{Value, json};
 use vectorcraft_engine::Session;
@@ -32,7 +33,7 @@ fn advanced_options_draw_label_and_save_with_the_document() {
     app.run("print.tiling.set", json!({"origin": [-20, -10]})).unwrap();
     app.run("file.print", json!({})).unwrap();
     assert_eq!(app.ui.dialog.as_ref().unwrap().fields["tileOrigin"]["placed"], true, "the tool's placement comes in");
-    for section in ["General", "Color Management", "Advanced", "Summary"] {
+    for section in ["Layout", "Color", "Composite", "Prepress", "Issues"] {
         for mode in ["composite", "separations"] {
             set(&mut app, "__section", json!(section));
             set(&mut app, "output", json!({"mode": mode}));
@@ -45,7 +46,7 @@ fn advanced_options_draw_label_and_save_with_the_document() {
     let mut changed = vec![json!({"option": "advanced.overprints", "value": "simulate"})];
     super::print::labelled(&mut changed);
     assert_eq!(changed[0]["value"], "Simulate");
-    assert_eq!(super::print::option_label("advanced.printAsBitmap"), "Advanced › Print As Bitmap");
+    assert_eq!(super::print::option_label("advanced.printAsBitmap"), "Composite › Print As Bitmap");
     // Done keeps them with the document.
     set(&mut app, "output", json!({"mode": "composite"}));
     set(&mut app, "discard", json!(true));

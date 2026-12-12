@@ -766,8 +766,9 @@ Print: File → Print… (`file.print` with no params, Ctrl/Cmd+P) opens the `pr
 settings. Its fields are the `print.setup` settings (`copies`, `artboards`, `range`, `media`, `orientation`,
 `placement`, `scaling`, `marks`, `bleed`, `output`, `graphics`, `color`, `margin`…; a section is an object, as
 `{field: "marks", value: {"trim": true}}`) plus `printer` (a name from `print.printers`, `""` the system's default) and
-`toFile` (save the job as a PDF), and the UI-only `__section` (General, Marks and Bleed, Output, Graphics, Color
-Management, Advanced, Summary) and `__sheet` (the page the preview shows, 0-based). `ui.dialog.confirm` (Print) keeps
+`toFile` (save the job as a PDF), and the UI-only `__section` (the tab shown: General, Color, Composite, Layout,
+Prepress, Issues; the section names of before still lead to their tab: Marks and Bleed → Prepress, Output, Graphics and
+Advanced → Composite, Color Management → Color, Summary → Issues) and `__sheet` (the page the preview shows, 0-based). `ui.dialog.confirm` (Print) keeps
 the settings with the document (`print.setup`, one undo step) and prints them: to the printer through the system's
 print queue (the web: the browser's print dialog), else, with `toFile` or no printing available, a save panel for the
 PDF. With `discard: true` it is Done: it only keeps the settings. Settings that can't print (a missing artboard, a

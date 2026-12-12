@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use vectorcraft_engine::Session;
 use vectorcraft_engine::cmd::printpresets::DEFAULT_PRESET;
 
-use super::print::{KIND, PRESET_KIND, SECTIONS};
+use super::print::{KIND, PRESET_KIND, TABS};
 use super::print_presets::{self, Action};
 use crate::{Services, VectorcraftApp, theme};
 
@@ -109,7 +109,7 @@ fn the_manager_adds_edits_and_deletes_presets_through_the_editor() {
     assert!(app.run("ui.printPresetDialog", json!({"name": DEFAULT_PRESET})).is_err());
     app.run("ui.printPresetDialog", json!({"preset": DEFAULT_PRESET})).unwrap();
     assert_eq!((kind(&app), field(&app, "name")), (Some(PRESET_KIND), json!("Print Preset 1")));
-    for s in SECTIONS {
+    for s in TABS {
         set(&mut app, "__section", json!(s));
         frame(&mut app);
         assert_eq!(kind(&app), Some(PRESET_KIND), "{s}");

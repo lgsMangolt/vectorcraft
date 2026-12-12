@@ -1,13 +1,15 @@
-//! File → Print: the Print dialog (every section draws, Print and Done, the preview's drag), the
-//! print service it prints through (a mock here) and the PDF it saves without one.
+//! File → Print: the Print dialog (every tab draws, the arrows walk the tabs, the old section names
+//! still lead to their tab, Print and Done, the preview's drag), the print service it prints
+//! through (a mock here) and the PDF it saves without one.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use vectorcraft_engine::Session;
 
-use super::print::{KIND, SECTIONS};
+use super::print::{KIND, TABS};
 use crate::print::{PrintJob, PrintService, Printer};
 use crate::state::Dialog;
 use crate::{Services, VectorcraftApp, theme};
@@ -61,7 +63,7 @@ fn pages(pdf: &[u8]) -> usize {
 }
 
 #[test]
-fn print_opens_the_dialog_and_every_section_draws() {
+fn every_tab_draws() {
     let (mut app, _) = app();
     app.run("file.print", json!({})).unwrap();
     assert_eq!(app.ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND));
@@ -69,11 +71,14 @@ fn print_opens_the_dialog_and_every_section_draws() {
     let d = dialog(&mut app);
     assert_eq!((d.str("printer"), d.bool("toFile")), ("Proofer".to_string(), false), "the system's default printer");
     assert_eq!(d.fields["copies"], 1, "the document's settings, defaults when never set up");
-    for (s, mode) in SECTIONS.iter().flat_map(|s| [(s, "composite"), (s, "separations")]) {
-        set(&mut app, "__section", json!(s));
+    assert_eq!(super::print::current_tab(d), "General", "it opens on General");
+    assert_eq!(TABS, ["General", "Color", "Composite", "Layout", "Prepress", "Issues"], "CorelDRAW's order");
+    for (tab, mode) in TABS.iter().flat_map(|s| [(s, "composite"), (s, "separations")]) {
+        set(&mut app, "__section", json!(tab));
         set(&mut app, "output", json!({"mode": mode}));
         frame(&mut app);
-        assert!(app.ui.dialog.is_some(), "{s} closed the dialog");
+        assert!(app.ui.dialog.is_some(), "{tab} closed the dialog");
+        assert_eq!(super::print::current_tab(dialog(&mut app)), *tab);
     }
     // Tiling, a custom paper and settings that can't print draw too.
     set(&mut app, "scaling", json!("tileImageable"));
@@ -81,15 +86,188 @@ fn print_opens_the_dialog_and_every_section_draws() {
     set(&mut app, "__sheet", json!(99));
     frame(&mut app);
     set(&mut app, "copies", json!(0));
-    set(&mut app, "__section", json!("Summary"));
+    set(&mut app, "__section", json!("Issues"));
     frame(&mut app);
     assert!(app.ui.dialog.is_some());
     let mut changed = vec![json!({"option": "scaling", "value": "tileImageable"}), json!({"option": "copies", "value": 0})];
     super::print::labelled(&mut changed);
     assert_eq!((changed[0]["value"].clone(), changed[1]["value"].clone()), (json!("Tile Imageable Areas"), json!(0)));
+    // The Issues tab names the options by the tab they are set in.
+    let label = super::print::option_label;
+    assert_eq!(
+        [label("copies"), label("placement.x"), label("color.intent"), label("output.mode"), label("marks.trim"), label("margin")],
+        ["General › Copies", "Layout › Placement › X", "Color › Intent", "Composite › Output › Mode", "Prepress › Marks › Trim", "Prepress › Margin"]
+    );
     // The menu item and its shortcut.
     assert!(crate::menus::menu_entries(&app).iter().any(|e| e.command.as_deref() == Some("file.print") && e.enabled));
     assert_eq!(crate::shortcut_editor::default_command_shortcut("file.print"), Some("Cmd+P"));
+}
+
+/// A kittest harness over the dialog layer.
+fn harness(app: VectorcraftApp) -> egui_kittest::Harness<'static, VectorcraftApp> {
+    let mut fonts = false;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_ui_state(
+        move |ui, app: &mut VectorcraftApp| {
+            if !std::mem::replace(&mut fonts, true) {
+                theme::install_fonts(ui.ctx());
+                return;
+            }
+            super::show(app, ui.ctx());
+        },
+        app,
+    );
+    h.run_steps(3);
+    h
+}
+
+/// The tab the dialog in `h` shows.
+fn tab_of(h: &egui_kittest::Harness<'static, VectorcraftApp>) -> &'static str {
+    super::print::current_tab(h.state().ui.dialog.as_ref().expect("a dialog is open"))
+}
+
+/// What screen readers call the chosen tab `name`, the `n`th of six.
+fn chosen(name: &str, n: usize) -> String {
+    format!("Tab {name}, {n} of 6, selected")
+}
+
+#[test]
+fn arrow_keys_move_between_tabs() {
+    use egui::accesskit::Role;
+    let (mut app, _) = app();
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    // Six tabs; only the chosen one says so, and is a stop of Tab.
+    assert_eq!(h.get_all_by_role(Role::Tab).count(), 6);
+    assert!(h.query_by_role_and_label(Role::Tab, "Tab Color, 2 of 6").is_some(), "the others say where they are");
+    h.get_by_role_and_label(Role::Tab, &chosen("General", 1)).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(tab_of(&h), "Color");
+    assert!(h.get_by_role_and_label(Role::Tab, &chosen("Color", 2)).is_focused(), "the focus goes with the tab");
+    // ← walks back, and past the first tab to the last.
+    for want in ["General", "Issues", "Prepress"] {
+        h.key_press(egui::Key::ArrowLeft);
+        h.run_steps(3);
+        assert_eq!(tab_of(&h), want);
+    }
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(tab_of(&h), "Issues");
+    // Home and End reach the ends.
+    h.key_press(egui::Key::Home);
+    h.run_steps(3);
+    assert_eq!(tab_of(&h), "General");
+    h.key_press(egui::Key::End);
+    h.run_steps(3);
+    assert_eq!(tab_of(&h), "Issues");
+    // The chosen tab's name, here with nothing to warn about.
+    assert!(h.get_by_role_and_label(Role::Tab, &chosen("No problems", 6)).is_focused());
+    // Tab leaves the tabs for the tab's content.
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+    assert!(h.get_all_by_role(Role::Tab).all(|n| !n.is_focused()), "Tab went into the content");
+    assert!(h.ctx.memory(|m| m.focused()).is_some());
+    assert_eq!(tab_of(&h), "Issues", "and the tab stays");
+    // A click picks a tab too; the chosen tab of Layout, and its name in Brazilian Portuguese.
+    h.get_by_role_and_label(Role::Tab, "Tab Layout, 4 of 6").click();
+    h.run_steps(3);
+    assert_eq!(tab_of(&h), "Layout");
+    assert!(h.query_by_role_and_label(Role::Tab, &chosen("Layout", 4)).is_some());
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, "Tab {name}, {n} of {count}, selected"), "Aba {name}, {n} de {count}, selecionada");
+    assert_eq!(crate::i18n::tr(pt, "Prepress"), "Pré-impressão");
+    assert_eq!(crate::i18n::trn(pt, 2, "{n} problem", "{n} problems"), "2 problemas");
+    assert_eq!(crate::i18n::tr(pt, "No problems"), "Sem problemas");
+}
+
+#[test]
+fn old_section_names_still_select_their_tab() {
+    use egui::accesskit::Role;
+    for (section, tab) in [
+        ("General", "General"),
+        ("Marks and Bleed", "Prepress"),
+        ("Output", "Composite"),
+        ("Graphics", "Composite"),
+        ("Color Management", "Color"),
+        ("Advanced", "Composite"),
+        ("Summary", "Issues"),
+        ("Layout", "Layout"),
+        ("Nothing like it", "General"),
+    ] {
+        assert_eq!(super::print::tab_of(section), tab, "{section}");
+    }
+    // A script of the control channel that shows Marks and Bleed and sets a mark lands on Prepress,
+    // with the mark's checkbox there.
+    let (mut app, _) = app();
+    let ctx = egui::Context::default();
+    let call = |app: &mut VectorcraftApp, method: &str, params: Value| {
+        let (req, _) = crate::control::ControlRequest::new(method, params);
+        let crate::control::Outcome::Done(r) = crate::control::handle(app, &ctx, &req) else { panic!("not done") };
+        assert_eq!(r["ok"], true, "{method}: {r}");
+    };
+    call(&mut app, "engine.execute", json!({"command": "file.print"}));
+    call(&mut app, "ui.dialog.set", json!({"field": "__section", "value": "Marks and Bleed"}));
+    call(&mut app, "ui.dialog.set", json!({"field": "marks.trim", "value": true}));
+    let mut h = harness(app);
+    assert_eq!(tab_of(&h), "Prepress");
+    assert!(h.query_by_role_and_label(Role::Tab, &chosen("Prepress", 5)).is_some());
+    let on = |h: &egui_kittest::Harness<'static, VectorcraftApp>, label: &str| {
+        h.get_by_role_and_label(Role::CheckBox, label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    assert!(on(&h, "Trim marks"));
+    // The Advanced options went by subject: the unprintable margin to Prepress, the rest to
+    // Composite.
+    assert!(h.query_all_by_label("Unprintable margin:").next().is_some());
+    assert!(h.query_all_by_label("Print as Bitmap").next().is_none());
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Advanced"));
+    h.run_steps(3);
+    assert_eq!(tab_of(&h), "Composite");
+    for label in ["Print as Bitmap", "Overprints:", "Mode:", "Flatness:"] {
+        assert!(h.query_all_by_label(label).next().is_some(), "{label} is on Composite");
+    }
+    assert!(h.query_all_by_label("Unprintable margin:").next().is_none());
+    // The paper and the placement are on Layout, the copies and the range on General.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Layout"));
+    h.run_steps(3);
+    for label in ["Size:", "Placement:", "Scaling:", "Print Layers:"] {
+        assert!(h.query_all_by_label(label).next().is_some(), "{label} is on Layout");
+    }
+    assert!(h.query_all_by_label("Copies:").next().is_none());
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("General"));
+    h.run_steps(3);
+    assert!(h.query_all_by_label("Copies:").next().is_some());
+    assert!(h.query_all_by_label("Size:").next().is_none());
+    // And Done keeps the mark the script set.
+    let app = h.state_mut();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("discard".into(), json!(true));
+    super::confirm(app).unwrap();
+    assert_eq!(app.session.active().unwrap().doc.print_setup.as_ref().unwrap()["marks"]["trim"], true);
+}
+
+#[test]
+fn the_issues_tab_counts_the_problems_on_its_label() {
+    use egui::accesskit::Role;
+    let (mut app, _) = app();
+    app.run("file.print", json!({})).unwrap();
+    // Art bigger than the imageable area, twice: two warnings.
+    set(&mut app, "scaling", json!("custom"));
+    set(&mut app, "scale", json!({"width": 1000, "height": 1000}));
+    set(&mut app, "artboards", json!("range"));
+    set(&mut app, "range", json!("1-2"));
+    let mut h = harness(app);
+    let label = |h: &egui_kittest::Harness<'static, VectorcraftApp>| {
+        h.get_all_by_role(Role::Tab).last().and_then(|n| n.accesskit_node().label()).unwrap_or_default()
+    };
+    assert_eq!(label(&h), "Tab 2 problems, 6 of 6");
+    // Settings that can't print are one problem.
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("copies".into(), json!(0));
+    h.run_steps(3);
+    assert_eq!(label(&h), "Tab 1 problem, 6 of 6");
+    // The sign before the count is a glyph the interface's fonts draw.
+    let has = h.ctx.fonts_mut(|f| f.characters(&egui::FontFamily::Proportional).contains_key(&'⚠'));
+    assert!(has, "the fonts draw ⚠");
 }
 
 #[test]
@@ -327,7 +505,7 @@ fn an_imposed_preview_says_it_shows_slot_one_and_cannot_be_dragged() {
     // The Summary and the preview draw with it.
     app.run("file.print", json!({})).unwrap();
     set(&mut app, "imposition", json!({"columns": 2, "rows": 2}));
-    set(&mut app, "__section", json!("Summary"));
+    set(&mut app, "__section", json!("Issues"));
     frame(&mut app);
     assert!(app.ui.dialog.is_some());
 }

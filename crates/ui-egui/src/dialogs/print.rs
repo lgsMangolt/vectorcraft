@@ -1,15 +1,20 @@
 //! File → Print: the Print dialog. The print preset (and Save Preset…) and the printer (and
-//! Setup…) on top, then the sections General,
-//! Marks and Bleed, Output, Graphics, Color Management, Advanced and Summary, with a preview of the
-//! printed page under the section list: the arrows step through the pages, dragging the art moves
-//! its placement on the paper.
+//! Setup…) on top, then CorelDRAW's tabs ([`TABS`], drawn by [`tab_bar`]): General (the copies and
+//! the artboards to print), Color (colour management), Composite (output, the inks of separations,
+//! graphics, printing as a bitmap, overprints and the flattener), Layout (paper, orientation, the
+//! layers, placement, scaling and tiling), Prepress (marks, bleed and the unprintable margin) and
+//! Issues (the pages, the options changed and the warnings). Beside the tab's content a preview of
+//! the printed page: the arrows step through the pages, dragging the art moves its placement on
+//! the paper.
 //!
 //! The fields are the print settings (`print.setup`'s; sections are objects such as `marks`) plus
 //! `printer` (a name from `print.printers`, "" the system's default), `toFile` (save the job as a
-//! PDF instead) and UI-only `__` keys, so agents fill the dialog with `ui.dialog.set`. Print (OK)
-//! keeps the settings with the document (`print.setup`) and prints them (`file.print`); Done
-//! (`discard: true`, then confirm) only keeps them. The preview, the inks and the Summary come
-//! from `print.preview`: the dialog lays nothing out itself.
+//! PDF instead) and UI-only `__` keys, so agents fill the dialog with `ui.dialog.set`: `__section`
+//! names the tab shown, and the sections of the dialog before the tabs still name the tab their
+//! options went to ([`tab_of`]). Print (OK) keeps the settings with the document (`print.setup`)
+//! and prints them (`file.print`); Done (`discard: true`, then confirm) only keeps them. The
+//! preview, the inks and the Issues tab come from `print.preview`: the dialog lays nothing out
+//! itself.
 //!
 //! `preset` names the print preset whose settings were loaded last: setting it (the list, or
 //! `ui.dialog.set`) loads that preset's settings. Save Preset… names the settings as a preset
@@ -26,12 +31,14 @@ use vectorcraft_pdf::{
     PrintSettings,
 };
 
-use super::save_pdf::{TOP_LABEL_WIDTH, choice, current_section, flag, get, heading, length, note, number, pick, row, row_with, set, text};
+use super::save_pdf::{TOP_LABEL_WIDTH, choice, flag, get, heading, length, note, number, pick, row, row_with, set, text};
 use super::{DialogSpec, form};
 use crate::state::Dialog;
-use crate::theme::{self, Tokens};
+use crate::theme::Tokens;
 use crate::{VectorcraftApp, widgets};
 use vectorcraft_engine::cmd::printpresets::DEFAULT_PRESET;
+
+mod tab_bar;
 
 pub(super) const KIND: &str = "print";
 
@@ -56,7 +63,26 @@ const SAVE_AS: &str = "__savePresetAs";
 /// The preset whose settings were loaded last (`preset` loads its settings when it differs).
 const LOADED: &str = "__loaded";
 
-pub(super) const SECTIONS: [&str; 7] = ["General", "Marks and Bleed", "Output", "Graphics", "Color Management", "Advanced", "Summary"];
+/// The tabs, in CorelDRAW's order.
+pub(super) const TABS: [&str; 6] = ["General", "Color", "Composite", "Layout", "Prepress", "Issues"];
+
+/// The tab `section` (`__section`) names: a tab, or a section of the dialog before the tabs, which
+/// names the tab its options went to (`Marks and Bleed` → Prepress, `Advanced` → Composite,
+/// `Summary` → Issues). Anything else is General.
+pub(super) fn tab_of(section: &str) -> &'static str {
+    match section {
+        "Color Management" => "Color",
+        "Output" | "Graphics" | "Advanced" => "Composite",
+        "Marks and Bleed" => "Prepress",
+        "Summary" => "Issues",
+        s => TABS.iter().copied().find(|t| *t == s).unwrap_or(TABS[0]),
+    }
+}
+
+/// The tab the dialog shows.
+pub(super) fn current_tab(d: &Dialog) -> &'static str {
+    tab_of(&d.str("__section"))
+}
 
 /// The default print settings as JSON: what a field an agent left out reads as.
 static DEFAULTS: LazyLock<Value> = LazyLock::new(|| serde_json::to_value(PrintSettings::default()).unwrap_or_default());
@@ -114,7 +140,7 @@ pub fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     fields.insert("printer".into(), json!(printer));
     fields.insert("toFile".into(), json!(!printers["service"].as_bool().unwrap_or(false)));
     fields.insert("__printers".into(), printers);
-    fields.insert("__section".into(), json!(SECTIONS[0]));
+    fields.insert("__section".into(), json!(TABS[0]));
     fields.insert("__sheet".into(), json!(0));
     // The saved preset these settings are, if any (else [Default], shown as [Custom] if they differ).
     let preset = app.session.prefs.print_presets.iter().find(|p| p.settings == saved).map_or(DEFAULT_PRESET, |p| p.name.as_str());
@@ -189,7 +215,7 @@ pub fn open_preset(app: &mut VectorcraftApp, params: &Value) -> Result<Value, St
     let mut fields = fields_of(&set)?;
     fields.insert("name".into(), json!(name));
     fields.insert(EDITING.into(), json!(editing));
-    fields.insert("__section".into(), json!(SECTIONS[0]));
+    fields.insert("__section".into(), json!(TABS[0]));
     fields.insert("__sheet".into(), json!(0));
     app.ui.dialog = Some(Dialog { kind: PRESET_KIND.into(), fields });
     Ok(Value::Null)
@@ -278,7 +304,6 @@ fn unchanged(app: &VectorcraftApp, settings: &Value) -> bool {
 // ---------- the dialog ----------
 
 fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
-    let t = Tokens::get(ui.ctx());
     if let Err(e) = sync_preset(app, d) {
         app.status(e);
     }
@@ -291,12 +316,14 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
         printer_row(app, ui, d);
     }
     ui.add_space(10.0);
-    let section = current_section(d, &SECTIONS);
     let preview = preview_of(app, ui.ctx(), &settings(d));
+    let has_doc = app.session.active().is_some();
+    let shown = current_tab(d);
+    tab_bar::show(ui, d, shown, issues(&preview, has_doc));
+    ui.add_space(10.0);
+    let tab = current_tab(d);
     ui.horizontal_top(|ui| {
         super::save_pdf::section_frame(ui, |ui| {
-            super::save_pdf::section_list(ui, d, &SECTIONS, section);
-            ui.add_space(10.0);
             page_preview(app, ui, d, &preview);
             // The large preview, with these fields; Close there comes back here.
             if d.kind == KIND
@@ -308,15 +335,13 @@ fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
         ui.add_space(14.0);
         ui.vertical(|ui| {
             ui.set_width(500.0);
-            ui.label(egui::RichText::new(tl!(section)).font(theme::semibold(14.0)).color(t.text_strong));
-            egui::ScrollArea::vertical().id_salt(("print", section)).max_height(360.0).auto_shrink([false, false]).show(ui, |ui| match section {
-                "Marks and Bleed" => super::save_pdf::marks_and_bleeds(app, ui, d),
-                "Output" => output(ui, d, &preview),
-                "Graphics" => graphics(ui, d),
-                "Color Management" => color(ui, d),
-                "Advanced" => advanced(app, ui, d),
-                "Summary" => summary(ui, d, &preview, app.session.active().is_some()),
-                _ => general(app, ui, d),
+            egui::ScrollArea::vertical().id_salt(("print", tab)).max_height(380.0).auto_shrink([false, false]).show(ui, |ui| match tab {
+                "Color" => color(ui, d),
+                "Composite" => composite(app, ui, d, &preview),
+                "Layout" => layout(app, ui, d),
+                "Prepress" => prepress(app, ui, d),
+                "Issues" => summary(ui, d, &preview, has_doc),
+                _ => general(ui, d),
             });
         });
     });
@@ -500,7 +525,7 @@ fn page_preview(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, pv:
         let text = match pv {
             _ if app.session.active().is_none() => tl!("Open a document to preview its pages"),
             Ok(_) => tl!("Nothing to print"),
-            Err(_) => tl!("Can't print these settings: see the Summary"),
+            Err(_) => tl!("Can't print these settings: see Issues"),
         };
         let font = egui::FontId::proportional(11.0);
         let galley = ui.painter().layout(text.into(), font, t.text_dim, rect.width() - 16.0);
@@ -662,7 +687,17 @@ fn art_texture(app: &mut VectorcraftApp, ctx: &egui::Context, layers: PrintLayer
     Some(tex)
 }
 
-// ---------- sections ----------
+// ---------- the tabs ----------
+
+/// How many problems the Issues tab counts: the preview's warnings, or the reason the settings
+/// can't print (none for a preset edited without a document, which has no pages to lay out).
+pub(super) fn issues(pv: &Result<Value, String>, has_doc: bool) -> usize {
+    match pv {
+        Ok(v) => v["warnings"].as_array().map_or(0, Vec::len),
+        Err(_) if has_doc => 1,
+        Err(_) => 0,
+    }
+}
 
 /// A whole number at `path` within `range`.
 fn whole(ui: &mut egui::Ui, d: &mut Dialog, path: &str, range: std::ops::RangeInclusive<f64>, enabled: bool) {
@@ -674,8 +709,8 @@ fn whole(ui: &mut egui::Ui, d: &mut Dialog, path: &str, range: std::ops::RangeIn
     });
 }
 
-fn general(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
-    let unit = app.session.general_unit();
+/// General: the copies and the artboards to print.
+fn general(ui: &mut egui::Ui, d: &mut Dialog) {
     row(ui, tl!("Copies:"), |ui| {
         whole(ui, d, "copies", 1.0..=f64::from(vectorcraft_pdf::MAX_COPIES), true);
         ui.add_space(12.0);
@@ -697,10 +732,20 @@ fn general(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
             set(d, "range", json!(range));
         }
     });
-    if widgets::radio(ui, tl!("Ignore Artboards (all the art as one page)"), artboards == PrintArtboards::Ignore, true) {
-        set(d, "artboards", json!(PrintArtboards::Ignore.id()));
+}
+
+/// Layout: the artboards as pages, the paper, its orientation, the layers that print, and where
+/// and how large the art prints (placement, scaling, tiling).
+fn layout(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
+    let unit = app.session.general_unit();
+    let artboards = choice::<PrintArtboards>(d, "artboards").unwrap_or(PrintArtboards::All);
+    let ignore = artboards == PrintArtboards::Ignore;
+    // Off again, every artboard prints (General chooses a range).
+    if widgets::check(ui, tl!("Ignore Artboards (all the art as one page)"), ignore, true) {
+        let to = if ignore { PrintArtboards::All } else { PrintArtboards::Ignore };
+        set(d, "artboards", json!(to.id()));
     }
-    flag(ui, d, "skipBlank", tl!("Skip Blank Artboards"), artboards != PrintArtboards::Ignore);
+    flag(ui, d, "skipBlank", tl!("Skip Blank Artboards"), !ignore);
     heading(ui, tl!("Media"));
     row(ui, tl!("Size:"), |ui| {
         pick::<Media>(ui, d, "media", 160.0, |_| true);
@@ -771,7 +816,26 @@ fn general(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
     }
 }
 
-fn output(ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>) {
+/// Composite: how the job is output (mode, emulsion, image, printing as a bitmap), the inks of
+/// separations, graphics, and overprints and the flattener.
+fn composite(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>) {
+    heading(ui, tl!("Output"));
+    output(ui, d);
+    inks(ui, d, pv);
+    graphics(ui, d);
+    overprints(app, ui, d);
+}
+
+/// Prepress: the printer's marks, the bleed, and the paper's edge the printer can't reach.
+fn prepress(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
+    super::save_pdf::marks_and_bleeds(app, ui, d);
+    heading(ui, tl!("Printer"));
+    row(ui, tl!("Unprintable margin:"), |ui| length(ui, d, "margin", app.session.general_unit(), true));
+    note(ui, tl!("The edge of the paper the printer can't reach: the art goes inside it, and the preview shows it dashed."));
+}
+
+/// The output's mode, emulsion and image, and printing each page as one image.
+fn output(ui: &mut egui::Ui, d: &mut Dialog) {
     row(ui, tl!("Mode:"), |ui| {
         pick::<OutputMode>(ui, d, "output.mode", 160.0, |_| true);
     });
@@ -783,6 +847,13 @@ fn output(ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>) {
     });
     let separations = choice::<OutputMode>(d, "output.mode") == Some(OutputMode::Separations);
     flag(ui, d, "output.spotsToProcess", tl!("Convert All Spot Colors to Process"), separations);
+    flag(ui, d, "advanced.printAsBitmap", tl!("Print as Bitmap"), !separations);
+    note(ui, tl!("Each page prints as one image, at the document's raster effects resolution."));
+}
+
+/// The document's inks, which separations print one page each of.
+fn inks(ui: &mut egui::Ui, d: &mut Dialog, pv: &Result<Value, String>) {
+    let separations = choice::<OutputMode>(d, "output.mode") == Some(OutputMode::Separations);
     heading(ui, tl!("Document Ink Options"));
     let inks = pv.as_ref().ok().and_then(|v| v["inks"].as_array()).map(Vec::as_slice).unwrap_or_default();
     if !separations || inks.is_empty() {
@@ -862,13 +933,9 @@ fn color(ui: &mut egui::Ui, d: &mut Dialog) {
     note(ui, tl!("CMYK colours print with their own values; off, they go through the colour settings too."));
 }
 
-fn advanced(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
-    heading(ui, tl!("Printer"));
-    row(ui, tl!("Unprintable margin:"), |ui| length(ui, d, "margin", app.session.general_unit(), true));
-    note(ui, tl!("The edge of the paper the printer can't reach: the art goes inside it, and the preview shows it dashed."));
+/// Overprints and the transparency flattener's preset.
+fn overprints(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let composite = choice::<OutputMode>(d, "output.mode") != Some(OutputMode::Separations);
-    flag(ui, d, "advanced.printAsBitmap", tl!("Print as Bitmap"), composite);
-    note(ui, tl!("Each page prints as one image, at the document's raster effects resolution."));
     heading(ui, tl!("Overprint and Transparency Flattener Options"));
     row(ui, tl!("Overprints:"), |ui| {
         ui.add_enabled_ui(composite, |ui| pick::<PrintOverprints>(ui, d, "advanced.overprints", 160.0, |_| true));
@@ -891,25 +958,24 @@ const SAME_AS_SOURCE: &str = "Same As Source";
 /// The flattener Preset entry for transparency printed as it is.
 const KEEP_TRANSPARENCY: &str = "None (keep transparency)";
 
-/// The section an option is set in, and whether its first key is the section's own object
-/// (`output.mode` → Output › Mode).
+/// The tab an option is set in (its index in [`TABS`]), and whether its first key is the tab's
+/// own object (`color.intent` → Color › Intent, `advanced.overprints` → Composite › Overprints).
 pub(super) fn section_of(option: &str) -> (usize, bool) {
     match option.split('.').next().unwrap_or_default() {
-        "marks" | "bleed" => (1, false),
-        "output" => (2, true),
-        "graphics" => (3, true),
-        "color" => (4, true),
-        "margin" => (5, false),
-        "advanced" => (5, true),
-        _ => (0, false),
+        "copies" | "collate" | "reverse" | "artboards" | "range" => (0, false),
+        "color" => (1, true),
+        "output" | "graphics" => (2, false),
+        "advanced" => (2, true),
+        "marks" | "bleed" | "margin" => (4, false),
+        _ => (3, false),
     }
 }
 
-/// `output.mode` → "Output › Mode", `placement.x` → "General › Placement › X".
+/// `output.mode` → "Composite › Output › Mode", `placement.x` → "Layout › Placement › X".
 pub(super) fn option_label(option: &str) -> String {
-    let (section, own) = section_of(option);
+    let (tab, own) = section_of(option);
     let keys = option.split('.').skip(usize::from(own)).map(|k| form::humanize(k).trim_end_matches(':').to_string());
-    std::iter::once(SECTIONS.get(section).copied().unwrap_or_default().to_string()).chain(keys).collect::<Vec<_>>().join(" › ")
+    std::iter::once(TABS.get(tab).copied().unwrap_or_default().to_string()).chain(keys).collect::<Vec<_>>().join(" › ")
 }
 
 /// Changed options (`{option, value}`) with their choices as the dialog names them
