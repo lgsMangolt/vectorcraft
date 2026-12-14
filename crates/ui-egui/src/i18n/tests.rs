@@ -197,6 +197,19 @@ fn os_language_lists_are_parsed() {
     assert_eq!(registry_locale("ERROR: The system was unable to find the specified registry key or value."), None);
 }
 
+/// Windows names the display languages in `User Profile` › `Languages`, most preferred first; the
+/// UI follows them before the regional format, so Portuguese with US number formats is Portuguese.
+#[test]
+fn windows_display_languages_are_parsed() {
+    let pt = Lang::from_code("pt-br").expect("pt-br registered");
+    let reg = "\r\nHKEY_CURRENT_USER\\Control Panel\\International\\User Profile\r\n    Languages    REG_MULTI_SZ    pt-BR\\0en-US\r\n\r\n";
+    assert_eq!(registry_languages(reg), Some(pt));
+    let reg = "\r\nHKEY_CURRENT_USER\\Control Panel\\International\\User Profile\r\n    Languages    REG_MULTI_SZ    qaa-QM\\0de-DE\r\n\r\n";
+    assert_eq!(registry_languages(reg), Some(de()), "an unsupported first entry falls through to the next");
+    assert_eq!(registry_languages("ERROR: The system was unable to find the specified registry key or value."), None);
+    assert_eq!(registry_languages("    Languages    REG_MULTI_SZ    qaa-QM"), None);
+}
+
 #[test]
 fn preferences_resolve_with_fallback() {
     assert_eq!(Lang::from_pref("zh-Hans"), Lang::from_code("zh-hans").unwrap());

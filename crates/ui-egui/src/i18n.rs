@@ -510,10 +510,17 @@ fn detect_system_lang() -> Lang {
     {
         return l;
     }
-    // Windows sets no LANG: read the user locale (`HKCU\Control Panel\International` ›
-    // `LocaleName`, e.g. `zh-TW`).
+    // Windows sets no LANG: the display languages first (`HKCU\Control Panel\International\User
+    // Profile` › `Languages`, e.g. `pt-BR\0en-US`), then the regional format (`… \International` ›
+    // `LocaleName`, e.g. `zh-TW`), so Portuguese with US number formats shows Portuguese.
     #[cfg(target_os = "windows")]
-    if let Some(l) = windows_locale().as_deref().and_then(lang_from_tag) {
+    if let Some(l) = windows_query("Control Panel\\International\\User Profile", "Languages").as_deref().and_then(registry_languages) {
+        return l;
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(l) =
+        windows_query("Control Panel\\International", "LocaleName").as_deref().and_then(registry_locale).as_deref().and_then(lang_from_tag)
+    {
         return l;
     }
     Lang::EN
@@ -525,19 +532,28 @@ fn first_supported(list: &str) -> Option<Lang> {
     list.split(['(', ')', ',', '"', '\n']).map(str::trim).filter(|s| !s.is_empty()).find_map(lang_from_tag)
 }
 
-/// The Windows user locale name (`reg query` so no extra dependency; a hidden console window).
+/// The `reg query` output for a value under `HKCU\<key>` (`reg.exe` so no extra dependency; a
+/// hidden console window).
 #[cfg(target_os = "windows")]
-fn windows_locale() -> Option<String> {
+fn windows_query(key: &str, value: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // reg.exe by its full path, so nothing named `reg` in the app's folder or on PATH runs instead.
     let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
     let out = std::process::Command::new(root.join("System32").join("reg.exe"))
-        .args(["query", "HKCU\\Control Panel\\International", "/v", "LocaleName"])
+        .args(["query", &format!("HKCU\\{key}"), "/v", value])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
-    registry_locale(&String::from_utf8_lossy(&out.stdout))
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The first supported language in `reg query` output like
+/// `    Languages    REG_MULTI_SZ    pt-BR\0en-US` (`reg` writes the separators as `\0`).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn registry_languages(text: &str) -> Option<Lang> {
+    let line = text.lines().find(|l| l.contains("REG_MULTI_SZ"))?;
+    line.split_whitespace().last()?.split("\\0").filter(|t| !t.is_empty()).find_map(lang_from_tag)
 }
 
 /// The value in `reg query` output like `    LocaleName    REG_SZ    zh-TW`.

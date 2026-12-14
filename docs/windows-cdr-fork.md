@@ -294,6 +294,18 @@ has the same tabs, without Destination, with the preset's name where the Print s
   "Use the most that fits" says so in the status bar instead of doing nothing. The alert icon
   (⚠) falls back to the app's own icon when the font lacks the glyph.
 
+## Interface language and Print Preview tool icons (2026-12-14)
+
+- **Language from Windows' display languages.** With Preferences › Language on Automatic, the
+  app first takes the first supported entry of the display languages (`HKCU\Control
+  Panel\International\User Profile` › `Languages`, e.g. `pt-BR\0en-US`), then the regional
+  format (`LocaleName`) as before. Windows in Portuguese with US number formats (`en-US`) now
+  shows the interface in Portuguese; it showed English before.
+- **Print Preview tools have their own icons.** The tools column (Selection S, Imposition I,
+  Cut Marks C, Zoom Z) named catalogue icons (`tool-selection`…) that `icons::paint` doesn't
+  map, so all four drew the dashed placeholder square. They now name the SVGs: the selection
+  arrow, the grid, the scissors and the magnifier.
+
 ## Fork identity and native control (local setup, 2026-11-05)
 
 The desktop and Start menu shortcut named **Fork** uses a separate original generated

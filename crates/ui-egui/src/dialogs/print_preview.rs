@@ -75,12 +75,12 @@ const UNDO_LIMIT: usize = 100;
 /// The fields only the window has, which the Print dialog leaves out.
 const OWN: [&str; 8] = [FROM, TOOL, ZOOM, SELECTED, ANCHOR, NOTICE, UNDO, LOCK];
 
-/// The tools: field value, name, key and icon.
+/// The tools: field value, name, key and icon (an SVG name in `icon_data`, as `icons::paint` takes it).
 const TOOLS: [(&str, &str, egui::Key, &str); 4] = [
-    ("select", "Selection", egui::Key::S, "tool-selection"),
-    ("impose", "Imposition", egui::Key::I, "tool-rect-grid"),
-    ("marks", "Cut Marks", egui::Key::C, "tool-scissors"),
-    ("zoom", "Zoom", egui::Key::Z, "tool-zoom"),
+    ("select", "Selection", egui::Key::S, "dc-selection"),
+    ("impose", "Imposition", egui::Key::I, "dc-rect-grid"),
+    ("marks", "Cut Marks", egui::Key::C, "scissors"),
+    ("zoom", "Zoom", egui::Key::Z, "zoom-in"),
 ];
 
 /// The zooms the list, the wheel and the Zoom tool step through: field value and name. `__zoom` also
@@ -550,3 +550,20 @@ fn sheet_tab(ui: &mut egui::Ui, i: usize, selected: bool) -> egui::Response {
 
 #[cfg(test)]
 pub(super) use sheet::{ART as ART_TEXTURE, NEW_PER_FRAME, PAGE as PAGE_RECT, slot_label};
+
+#[cfg(test)]
+mod tool_icon_tests {
+    use super::{TOOLS, icons};
+
+    /// Each tool in the column draws its own picture (arrow, grid, scissors, magnifier), never the
+    /// dashed square that stands in for a missing icon, and no two tools share one.
+    #[test]
+    fn each_tool_draws_its_own_icon() {
+        let drawn: Vec<&str> = TOOLS.iter().map(|(_, _, _, icon)| *icon).collect();
+        assert!(drawn.iter().all(|i| icons::exists(i)), "{drawn:?}");
+        let mut unique = drawn.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), TOOLS.len(), "{drawn:?}");
+    }
+}
