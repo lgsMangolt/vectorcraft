@@ -19,12 +19,13 @@
 //! true`, then confirm) only keeps them and the dialog stays open; Done (`discard: true`, then
 //! confirm: automation only, the dialog has no Done button any more) keeps them and closes; Cancel
 //! keeps nothing more. Keeping settings the document already has changes nothing (no Undo step).
-//! Enter in a field takes the field's value only; Enter on no control is Print. The thumbnail, the
+//! Enter in a field takes the field's value only; Enter on no control, or on a tab, is Print. The thumbnail, the
 //! inks and the Issues tab come from `print.preview`: the dialog lays nothing out itself.
 //!
 //! `preset` names the print preset (the General tab's Print style) whose settings were loaded last:
 //! setting it (the list, or `ui.dialog.set`) loads that preset's settings. Save As… names the
-//! settings as a preset (`print.presets.save`). The same dialog edits a preset (kind
+//! settings as a preset (`print.presets.save`); Current Page goes into it as Current Document, as a
+//! preset has no page of its own. The same dialog edits a preset (kind
 //! `printPreset`, from Edit → Print Presets): the same tabs, without the Destination, with the
 //! preset's `name` where the Print style goes, and its own Save Preset and Cancel.
 
@@ -154,12 +155,25 @@ const DEFAULT_PRINTER: &str = "Default Printer";
 const PDF_FILE: &str = "PDF File";
 
 /// Open the Print dialog on the document's print settings and the printer used last (the system's
-/// default when none was, or it is gone).
+/// default when none was, or it is gone). The range chosen when they were kept comes back (the
+/// app's `print_range_choice`, not the settings): Current Page is the artboard you are on now, not
+/// the page it printed then.
 pub fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
+    let uid = st.uid;
     // The settings saved with the document, every field filled in (defaults if never set up).
     let saved: PrintSettings = st.doc.print_setup.clone().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     let mut fields = fields_of(&saved)?;
+    let active = general_tab::active_page(app);
+    if let Some((_, page, range)) = app.ui.print_range_choice.iter().find(|(u, ..)| *u == uid)
+        && saved.artboards == PrintArtboards::Range
+        && fields.get("range").and_then(Value::as_str) == Some(range.as_str())
+    {
+        if *page {
+            fields.insert("range".into(), json!(active.to_string()));
+        }
+        fields.insert("__pages".into(), json!(!page));
+    }
     let printers = crate::print::printers(app);
     let list = printers["printers"].as_array().map(Vec::as_slice).unwrap_or_default();
     let default = list.iter().find(|p| p["default"] == true).or(list.first()).and_then(|p| p["name"].as_str()).unwrap_or_default();
@@ -171,12 +185,42 @@ pub fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     fields.insert("__printers".into(), printers);
     fields.insert("__section".into(), json!(TABS[0]));
     fields.insert("__sheet".into(), json!(0));
-    // The saved preset these settings are, if any (else [Default], shown as [Custom] if they differ).
-    let preset = app.session.prefs.print_presets.iter().find(|p| p.settings == saved).map_or(DEFAULT_PRESET, |p| p.name.as_str());
-    fields.insert("preset".into(), json!(preset));
-    fields.insert(LOADED.into(), json!(preset));
-    app.ui.dialog = Some(Dialog { kind: KIND.into(), fields });
+    // The saved preset these settings are, if any (else [Default], shown as [Custom] if they differ):
+    // a preset keeps Current Page as Current Document, and its own range is pages typed.
+    let mut d = Dialog { kind: KIND.into(), fields };
+    let mine = serde_json::from_value::<PrintSettings>(general_tab::as_preset(&d, active, settings(&d))).unwrap_or_else(|_| saved.clone());
+    let presets = &app.session.prefs.print_presets;
+    let preset = match presets.iter().find(|p| p.settings == mine) {
+        Some(p) => p.name.as_str(),
+        None => match presets.iter().find(|p| p.settings == saved) {
+            Some(p) => {
+                d.fields.insert("__pages".into(), json!(true));
+                p.name.as_str()
+            }
+            None => DEFAULT_PRESET,
+        },
+    };
+    d.fields.insert("preset".into(), json!(preset));
+    d.fields.insert(LOADED.into(), json!(preset));
+    app.ui.dialog = Some(d);
     Ok(Value::Null)
+}
+
+/// Remember the range chosen in `d` for the active document ([`open`] brings it back): Current
+/// Page or Pages with the `range` kept; nothing for Current Document or Ignore Artboards.
+fn remember_range(app: &mut VectorcraftApp, d: &Dialog) {
+    let Some(uid) = app.session.active().map(|s| s.uid) else { return };
+    let page = general_tab::current_page(d, general_tab::active_page(app));
+    let list = &mut app.ui.print_range_choice;
+    list.retain(|(u, ..)| *u != uid);
+    if choice::<PrintArtboards>(d, "artboards") == Some(PrintArtboards::Range) {
+        list.push((uid, page, get(d, "range").as_str().unwrap_or_default().to_string()));
+    }
+}
+
+/// The settings of `d` as a print preset keeps them ([`general_tab::as_preset`]).
+fn preset_settings(app: &VectorcraftApp, d: &Dialog) -> Value {
+    general_tab::as_preset(d, general_tab::active_page(app), settings(d))
 }
 
 /// The settings as dialog fields.
@@ -216,12 +260,17 @@ pub(super) fn sync_preset(app: &VectorcraftApp, d: &mut Dialog) -> Result<(), St
     // aren't settings stay.
     d.fields.retain(|k, _| k.starts_with("__") || NOT_SETTINGS.contains(&k.as_str()) || fields.contains_key(k));
     d.fields.extend(fields);
+    // A preset's range is pages typed: a preset has no Current Page ([`general_tab::as_preset`]).
+    if set.artboards == PrintArtboards::Range {
+        d.fields.insert("__pages".into(), json!(true));
+    }
     Ok(())
 }
 
 /// Save As…: save the settings under the typed name and pick that preset.
 fn save_preset(app: &mut VectorcraftApp, d: &mut Dialog) -> Result<Value, String> {
-    let r = app.run("print.presets.save", json!({ "name": d.str(SAVE_AS), "preset": DEFAULT_PRESET, "settings": settings(d) }))?;
+    let settings = preset_settings(app, d);
+    let r = app.run("print.presets.save", json!({ "name": d.str(SAVE_AS), "preset": DEFAULT_PRESET, "settings": settings }))?;
     d.fields.remove(SAVE_AS);
     d.fields.insert("preset".into(), r["name"].clone());
     d.fields.insert(LOADED.into(), r["name"].clone());
@@ -258,9 +307,9 @@ fn confirm_preset(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, String>
         if app.session.print_preset_settings(&name).is_some() {
             return Err(format!("a preset named `{}` exists", name.trim()));
         }
-        json!({ "name": name, "preset": DEFAULT_PRESET, "settings": settings(d) })
+        json!({ "name": name, "preset": DEFAULT_PRESET, "settings": preset_settings(app, d) })
     } else {
-        json!({ "name": editing, "newName": name, "settings": settings(d) })
+        json!({ "name": editing, "newName": name, "settings": preset_settings(app, d) })
     };
     let r = app.run("print.presets.save", p)?;
     super::print_presets::open(app, r["name"].as_str());
@@ -307,6 +356,7 @@ pub(super) fn confirm(app: &mut VectorcraftApp, d: &Dialog) -> Result<Value, Str
         app.session.execute("print.preview", &p).map_err(|e| e.to_string())?;
         app.run("print.setup", p)?;
     }
+    remember_range(app, &d);
     if done || apply {
         if done {
             app.ui.dialog = None;
@@ -335,18 +385,25 @@ fn unchanged(app: &VectorcraftApp, settings: &Value) -> bool {
 
 // ---------- the dialog ----------
 
-/// The preset editor: the tabs and the sheet; the frame draws Save Preset and Cancel.
+/// The preset editor: the tabs and the sheet; the frame draws Save Preset and Cancel. Just opened,
+/// the keyboard goes to the preset's name, not to the first field drawn (the copies).
 fn body(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
+    if ui.data_mut(|m| m.remove_temp::<bool>(widgets::dialog_focus_flag())).is_some() {
+        ui.data_mut(|m| m.insert_temp(general_tab::name_focus(), true));
+    }
     draw(app, ui, d);
+    ui.data_mut(|m| m.remove_temp::<bool>(general_tab::name_focus()));
     false
 }
 
 /// The Print dialog: the tabs, the sheet, the summary and its own buttons.
 fn body_with_buttons(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) -> super::DialogAction {
     // Enter acts on the control that has the keyboard (a field takes its value, a button presses
-    // itself), so it doesn't also print; with none, Enter is Print. While Save As… asks for a name,
-    // Enter saves the preset, as Print does then.
-    let enter_on_control = ui.input(|i| i.key_pressed(egui::Key::Enter)) && ui.memory(|m| m.focused().is_some()) && !d.fields.contains_key(SAVE_AS);
+    // itself), so it doesn't also print; with none, or on a tab (a click on a tab focuses it),
+    // Enter is Print. While Save As… asks for a name, Enter saves the preset, as Print does then.
+    let focus = ui.memory(|m| m.focused());
+    let enter_on_control =
+        ui.input(|i| i.key_pressed(egui::Key::Enter)) && focus.is_some_and(|id| !tab_bar::is_tab(id)) && !d.fields.contains_key(SAVE_AS);
     // Just opened, no field takes the keyboard (dialogs give it to the first one): Ctrl+P, then
     // Enter prints.
     if d.kind == KIND {
@@ -420,7 +477,7 @@ pub(super) fn preset_rows(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut D
 /// [`preset_rows`] with the width of the label, of the list and of Save As….
 pub(super) fn preset_rows_sized(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, label: f32, list: f32, button: f32) {
     let name = d.str("preset");
-    let current = serde_json::from_value::<PrintSettings>(settings(d)).ok();
+    let current = serde_json::from_value::<PrintSettings>(preset_settings(app, d)).ok();
     let same = current.is_some() && current == app.session.print_preset_settings(&name);
     let names: Vec<&str> = std::iter::once(DEFAULT_PRESET).chain(app.session.prefs.print_presets.iter().map(|p| p.name.as_str())).collect();
     let mut picked = None;

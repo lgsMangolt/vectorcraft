@@ -59,6 +59,11 @@ pub(super) fn show(ui: &mut egui::Ui, d: &mut Dialog, current: &str, issues: usi
     }
 }
 
+/// Whether `id` is one of the tabs: Enter there is the dialog's Print, not a press of the tab.
+pub(super) fn is_tab(id: egui::Id) -> bool {
+    (0..TABS.len()).any(|i| id_of(i) == id)
+}
+
 /// The id of tab `i`, the same every frame, so the focus can follow the keys to it.
 fn id_of(i: usize) -> egui::Id {
     egui::Id::unique(("print-tab", i))

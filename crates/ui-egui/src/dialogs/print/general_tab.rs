@@ -8,10 +8,14 @@
 //! Page is `range` with the active artboard's number, and Pages is `range` with the text typed. The
 //! choice between the last two is the dialog's own (`__pages`), as a typed range may be the active
 //! artboard's number. While Ignore Artboards (Layout) is on the range doesn't apply and says so;
-//! the choice it replaced (`__artboards`) comes back when it is turned off.
+//! the choice it replaced (`__artboards`) comes back when it is turned off. Current Page is never a
+//! fixed page: the dialog remembers the choice per document and opens on the artboard you are on
+//! ([`super::open`]), and a preset keeps it as Current Document ([`as_preset`]).
+//!
+//! Print as Bitmap is here as well as on Composite: the same setting (`advanced.printAsBitmap`).
 
 use serde_json::{Value, json};
-use vectorcraft_pdf::{Choice, Orientation, PrintArtboards};
+use vectorcraft_pdf::{Choice, Orientation, OutputMode, PrintArtboards};
 
 use super::super::form;
 use super::super::save_pdf::{choice, choice_label, flag, get, heading, note, row_with, set};
@@ -38,6 +42,33 @@ pub(super) fn remember(d: &mut Dialog) {
 /// The `artboards` choice Ignore Artboards turned off gives back: the one it replaced, else All.
 pub(super) fn restored(d: &Dialog) -> PrintArtboards {
     choice::<PrintArtboards>(d, BEFORE).filter(|a| *a != PrintArtboards::Ignore).unwrap_or(PrintArtboards::All)
+}
+
+/// The active artboard's number (1-based): the page Current Page prints.
+pub(super) fn active_page(app: &VectorcraftApp) -> usize {
+    let boards = app.session.active().map_or(0, |s| s.doc.artboards.len());
+    crate::panels::artboards::selected(app, boards) + 1
+}
+
+/// Whether the range chosen is Current Page (artboard `active`), Ignore Artboards off.
+pub(super) fn current_page(d: &Dialog, active: usize) -> bool {
+    choice::<PrintArtboards>(d, "artboards") == Some(PrintArtboards::Range) && range_of(d, active) == Range::Page
+}
+
+/// `settings` (the dialog's) as a print preset keeps them: Current Page is no page number, so a
+/// preset keeps it as Current Document (every artboard).
+pub(super) fn as_preset(d: &Dialog, active: usize, mut settings: Value) -> Value {
+    if current_page(d, active) {
+        settings["artboards"] = json!(PrintArtboards::All.id());
+        settings["range"] = super::DEFAULTS["range"].clone();
+    }
+    settings
+}
+
+/// The field that, set while the preset editor opens, gives the keyboard to the preset's name (not
+/// to the first field, the copies).
+pub(super) fn name_focus() -> egui::Id {
+    egui::Id::unique("print-preset-name-focus")
 }
 
 /// The three choices of the range.
@@ -80,17 +111,24 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, 
         group(ui, tl!("Destination"), |ui| destination_rows(app, ui, d, pv));
         ui.add_space(8.0);
     }
-    let boards = app.session.active().map_or(0, |s| s.doc.artboards.len());
-    let active = crate::panels::artboards::selected(app, boards) + 1;
+    let active = active_page(app);
     ui.columns(2, |cols| {
         group(&mut cols[0], tl!("Print Range"), |ui| range_rows(ui, d, active));
         group(&mut cols[1], tl!("Copies"), |ui| copies_rows(ui, d));
     });
-    ui.add_space(8.0);
+    ui.add_space(4.0);
+    // Composite's Print as Bitmap: the same setting, off for separations there and here.
+    let separations = choice::<OutputMode>(d, "output.mode") == Some(OutputMode::Separations);
+    flag(ui, d, "advanced.printAsBitmap", tl!("Print as Bitmap"), !separations);
+    ui.add_space(4.0);
     if printing {
         preset_rows_sized(app, ui, d, 100.0, 236.0, 84.0);
     } else if d.kind == PRESET_KIND {
         row_with(ui, tl!("Preset name:"), 100.0, |ui| {
+            // Just opened: the name takes the keyboard, so typing names the preset.
+            if ui.data_mut(|m| m.remove_temp::<bool>(name_focus())).is_some() {
+                ui.data_mut(|m| m.insert_temp(widgets::dialog_focus_flag(), true));
+            }
             form::text_edit(ui, d, "name", 236.0);
         });
     }
@@ -236,7 +274,8 @@ fn range_rows(ui: &mut egui::Ui, d: &mut Dialog, active: usize) {
             if r == Range::Pages {
                 let mut range = get(d, "range").as_str().unwrap_or_default().to_string();
                 let edit = egui::TextEdit::singleline(&mut range).align(egui::Align2::LEFT_CENTER).desired_width(90.0).hint_text("1-3, 5");
-                if ui.add_enabled(now == Range::Pages && !ignored, edit).changed() {
+                // Named for screen readers: the placeholder is an example, not a name.
+                if ui.add_enabled(now == Range::Pages && !ignored, edit).accessible_name(tl!("Pages")).changed() {
                     set(d, "range", json!(range));
                 }
             }

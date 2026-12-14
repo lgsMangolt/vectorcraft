@@ -6535,6 +6535,8 @@ swatch	Yellow Green	Verde-amarelado
 	Warning: {text}	Aviso: {text}
 	Go to slot {n}	Ir para a casa {n}
 	Use the most that fits	Usar o máximo que cabe
+	Slot {n} asks for page {page}, which doesn't print: it is left empty	A casa {n} pede a página {page}, que não é impressa: ela fica vazia
+	No grid of slots fits this sheet	Nenhuma grade de casas cabe nesta folha
 	Opens Print Preview with this slot picked	Abre a Visualizar impressão com esta casa escolhida
 	Print help	Ajuda de impressão
 	There is no help page for printing yet	Ainda não há página de ajuda para impressão

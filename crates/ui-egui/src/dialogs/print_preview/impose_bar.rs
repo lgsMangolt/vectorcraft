@@ -175,7 +175,7 @@ fn settle_scrub(ctx: &egui::Context, d: &mut Dialog) {
 }
 
 /// `print.imposition.most` for `settings` (columns and rows of the most that fit), kept until the
-/// settings or the document change. `None` when the engine can't say.
+/// settings or the document change. `None` when the engine can't say, or when no slot fits.
 pub(in crate::dialogs) fn most_of(app: &mut VectorcraftApp, ctx: &egui::Context, settings: &Value) -> Option<(u32, u32)> {
     let doc = app.session.active().map_or((0, 0), |s| (s.uid, s.revision));
     let stamp = egui::Id::unique((settings.to_string(), doc));
@@ -185,8 +185,9 @@ pub(in crate::dialogs) fn most_of(app: &mut VectorcraftApp, ctx: &egui::Context,
     {
         return v;
     }
+    // Not even one slot fits (0 × 0): there is no grid to offer.
     let v = app.session.execute("print.imposition.most", &json!({ "settings": settings })).ok().and_then(|r| {
-        let n = |k: &str| r[k].as_u64().and_then(|n| u32::try_from(n).ok());
+        let n = |k: &str| r[k].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
         Some((n("columns")?, n("rows")?))
     });
     ctx.data_mut(|m| m.insert_temp(key, (stamp, v)));
@@ -279,11 +280,7 @@ fn grid_row(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
                 ui.label(egui::RichText::new("mm").color(Tokens::get(ui.ctx()).text_dim));
                 ui.add_space(6.0);
             }
-            // The grid's cut marks (`imposition.cutMarks`), on unless turned off.
-            let r = widgets::check_tip(ui, tl!("Cut marks"), now.cut_marks, now.active(), tl!("Marks along the grid's cut lines"));
-            if r {
-                edit(ui.ctx(), d, |i| i.cut_marks = !now.cut_marks);
-            }
+            cut_marks(ui, d);
             ui.add_space(6.0);
         });
         let text = match most {
@@ -301,6 +298,28 @@ fn grid_row(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
             });
         }
     });
+}
+
+/// The grid's Cut marks box (`imposition.cutMarks`, on unless turned off), off with a 1 × 1 grid;
+/// a change is one Undo step ([`edit`]). The Grid row has it, and the Print dialog's Layout tab.
+pub(in crate::dialogs) fn cut_marks(ui: &mut egui::Ui, d: &mut Dialog) {
+    let now = current(d);
+    if widgets::check_tip(ui, tl!("Cut marks"), now.cut_marks, now.active(), tl!("Marks along the grid's cut lines")) {
+        edit(ui.ctx(), d, |i| i.cut_marks = !now.cut_marks);
+    }
+}
+
+/// What the red band (and the Print dialog's Issues tab) says when the grid `now` doesn't fit:
+/// with `most`, how much does.
+pub(in crate::dialogs) fn doesnt_fit_text(now: &Imposition, most: Option<(u32, u32)>) -> String {
+    let (c, r) = (now.columns.to_string(), now.rows.to_string());
+    match most {
+        Some((mc, mr)) => i18n::fmt(
+            tl!("The {columns} × {rows} grid doesn't fit: this sheet holds at most {most_columns} × {most_rows}"),
+            &[("columns", &c), ("rows", &r), ("most_columns", &mc.to_string()), ("most_rows", &mr.to_string())],
+        ),
+        None => i18n::fmt(tl!("The {columns} × {rows} grid doesn't fit this sheet"), &[("columns", &c), ("rows", &r)]),
+    }
 }
 
 /// The three fills, what each sheet holds, and Undo.
@@ -362,15 +381,7 @@ fn undo_button(ui: &mut egui::Ui, d: &mut Dialog) {
 /// The red band above the sheet: the grid doesn't fit, what does, Use that, and Undo.
 fn band(ui: &mut egui::Ui, d: &mut Dialog, most: Option<(u32, u32)>) {
     let t = Tokens::get(ui.ctx());
-    let now = current(d);
-    let (c, r) = (now.columns.to_string(), now.rows.to_string());
-    let text = match most {
-        Some((mc, mr)) => i18n::fmt(
-            tl!("The {columns} × {rows} grid doesn't fit: this sheet holds at most {most_columns} × {most_rows}"),
-            &[("columns", &c), ("rows", &r), ("most_columns", &mc.to_string()), ("most_rows", &mr.to_string())],
-        ),
-        None => i18n::fmt(tl!("The {columns} × {rows} grid doesn't fit this sheet"), &[("columns", &c), ("rows", &r)]),
-    };
+    let text = doesnt_fit_text(&current(d), most);
     egui::Frame::new()
         .fill(t.error.gamma_multiply(0.22))
         .stroke(egui::Stroke::new(1.0, t.error))

@@ -205,3 +205,30 @@ fn the_preset_editor_has_the_tabs_without_destination() {
     assert!(!has(&h, "Preset name:"));
     assert_eq!(kind(h.state()), Some(PRESET_KIND));
 }
+
+#[test]
+fn new_print_preset_puts_the_keyboard_in_the_preset_name() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut app = VectorcraftApp::new(Session::new(), Default::default());
+    app.run("file.new", json!({"width": 200, "height": 100})).unwrap();
+    app.run("ui.printPresetDialog", json!({"preset": DEFAULT_PRESET})).unwrap();
+    let mut fonts = false;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_ui_state(
+        move |ui, app: &mut VectorcraftApp| {
+            if !std::mem::replace(&mut fonts, true) {
+                theme::install_fonts(ui.ctx());
+                return;
+            }
+            super::show(app, ui.ctx());
+        },
+        app,
+    );
+    h.run_steps(4);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Preset name:").is_focused(), "typing names the preset");
+    assert!(!h.get_by_role_and_label(Role::TextInput, "Number of Copies:").is_focused());
+    // Typing replaces the suggested name.
+    h.get_by_role_and_label(Role::TextInput, "Preset name:").type_text("Posters");
+    h.run_steps(2);
+    assert_eq!(field(h.state(), "name"), "Posters");
+}

@@ -4,9 +4,10 @@
 //!
 //! The Imposition group edits the same `imposition` settings as Print Preview's Imposition bar, by
 //! the same code ([`impose_bar::edit`]): columns and rows from 1 to 50, the gaps in millimetres to
-//! a hundredth, the page mode (`fill`), and a grid of 1 × 1 turns the imposition off. The page of
-//! each slot is chosen only in Print Preview, which Edit in Print Preview… opens on its Imposition
-//! tool. With imposition on, each slot is an artboard's size, so Placement and Scale don't apply.
+//! a hundredth, Cut marks (`imposition.cutMarks`), the page mode (`fill`), and a grid of 1 × 1 turns
+//! the imposition off. The page of each slot is chosen only in Print Preview, which Edit in Print
+//! Preview… opens on its Imposition tool. With imposition on, each slot is an artboard's size, so
+//! Placement and Scale don't apply.
 //! Ignore Artboards turned off gives back the range General chose ([`general_tab::restored`]).
 
 use serde_json::json;
@@ -109,7 +110,8 @@ pub(super) fn show(app: &VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog) {
     general_tab::group(ui, tl!("Imposition"), |ui| imposition(ui, d));
 }
 
-/// The Imposition group: the grid, the gaps, the page mode and the way to Print Preview.
+/// The Imposition group: the grid, the gaps, the cut marks, the page mode and the way to Print
+/// Preview.
 fn imposition(ui: &mut egui::Ui, d: &mut Dialog) {
     let now = impose_bar::current(d);
     ui.horizontal(|ui| {
@@ -149,6 +151,8 @@ fn imposition(ui: &mut egui::Ui, d: &mut Dialog) {
             }
         });
     });
+    // The grid's cut marks, as Print Preview's Grid row has them (off with a 1 × 1 grid).
+    impose_bar::cut_marks(ui, d);
     // How the pages fill the slots; with a 1 × 1 grid there is nothing to fill.
     let labels: Vec<&str> = ImpositionFill::LABELS.iter().map(|l| tl!(l)).collect();
     let at = ImpositionFill::ALL.iter().position(|f| *f == now.fill).unwrap_or(0);

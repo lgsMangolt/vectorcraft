@@ -592,7 +592,7 @@ fn general_shows_destination_range_copies_and_style() {
     }
     // What the engine can't tell is left out; so is the old preset row's name, and the gear when
     // there is nothing to open.
-    for label in ["Status:", "Location:", "Comment:", "Print as Bitmap", "Print Preset:", "Save Preset…", "Printer settings"] {
+    for label in ["Status:", "Location:", "Comment:", "Print Preset:", "Save Preset…", "Printer settings"] {
         assert!(!has(&h, label), "{label} is not on General");
     }
     assert_eq!(value_of(&h, "Printer:"), "Proofer", "the system's default printer");
@@ -979,7 +979,15 @@ fn issues_tab_counts_and_offers_fixes() {
     let (app, _) = app();
     let mut h = print_harness(app, "Issues", json!({"imposition": {"columns": 2, "rows": 3, "fill": "custom", "pages": [1, 1, 1, 1, 1, 9]}}));
     assert_eq!(issues_label(&h), "Tab Issues: 1 problem, 6 of 6, selected");
-    assert!(has(&h, "Warning: slot 6 asks for page 9, which doesn't print: it is left empty"), "Warning in words, not colour alone");
+    assert!(has(&h, "Warning: Slot 6 asks for page 9, which doesn't print: it is left empty"), "Warning in words, not colour alone");
+    // In Brazilian Portuguese, all of it: the slot's text is the dialog's, not the engine's.
+    crate::i18n::set_current(crate::i18n::lang_from_tag("pt-BR").unwrap());
+    h.run_steps(3);
+    let slot_br = has(&h, "Aviso: A casa 6 pede a página 9, que não é impressa: ela fica vazia");
+    let button_br = h.query_by_role_and_label(Role::Button, "Ir para a casa 6").is_some();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    h.run_steps(3);
+    assert!(slot_br && button_br, "the warning and its fix in pt-BR");
     click_scrolled(&mut h, Role::Button, "Go to slot 6");
     let d = h.state().ui.dialog.as_ref().unwrap();
     assert_eq!(d.kind, "printPreview", "Print Preview opens");
@@ -988,20 +996,33 @@ fn issues_tab_counts_and_offers_fixes() {
     let (app, _) = sized_app(1, 255, 142);
     let mut h = print_harness(app, "Issues", json!({"media": "a4", "imposition": {"columns": 3, "rows": 6}}));
     assert_eq!(issues_label(&h), "Tab Issues: 1 problem, 6 of 6, selected");
-    let why =
-        "invalid parameters for `print.preview`: invalid PDF setting: imposition: the grid 3 × 6 of 90 × 50 mm doesn't fit A4: at most 2 × 5 fit";
-    assert!(has(&h, &format!("Error: {why}")), "Error in words, not colour alone");
+    assert!(has(&h, "Error: The 3 × 6 grid doesn't fit: this sheet holds at most 2 × 5"), "Error in words, not colour alone");
+    crate::i18n::set_current(crate::i18n::lang_from_tag("pt-BR").unwrap());
+    h.run_steps(3);
+    let fit_br = has(&h, "Erro: A grade 3 × 6 não cabe: nesta folha cabem no máximo 2 × 5");
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    h.run_steps(3);
+    assert!(fit_br, "Print Preview's band, translated");
     click_scrolled(&mut h, Role::Button, "Use the most that fits");
     let i = print_field(&h, "imposition");
     assert_eq!((i["columns"].clone(), i["rows"].clone()), (json!(2), json!(5)), "90 × 50 mm cards on A4");
     assert_eq!(h.state().ui.dialog.as_ref().unwrap().kind, KIND, "the dialog stays");
     assert_eq!(issues_label(&h), "Tab Issues: no problems, 6 of 6, selected");
+    // An error the dialog can't put in words of its own: the engine's, without the command's prefix.
+    let (seven, _) = self::app();
+    let h = print_harness(seven, "Issues", json!({"artboards": "range", "range": "7"}));
+    assert!(h.query_by_label_contains("Error: ").is_some());
+    assert!(h.query_by_label_contains("invalid parameters").is_none() && h.query_by_label_contains("invalid PDF setting").is_none());
     let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
     for (en, br) in [
         ("Go to slot {n}", "Ir para a casa {n}"),
         ("Use the most that fits", "Usar o máximo que cabe"),
         ("Error: {text}", "Erro: {text}"),
         ("Warning: {text}", "Aviso: {text}"),
+        (
+            "Slot {n} asks for page {page}, which doesn't print: it is left empty",
+            "A casa {n} pede a página {page}, que não é impressa: ela fica vazia",
+        ),
     ] {
         assert_eq!(crate::i18n::tr(pt, en), br);
     }
@@ -1173,4 +1194,192 @@ fn enter_prints_from_a_freshly_opened_print_dialog() {
     h.run_steps(3);
     assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND), "the dialog stays");
     assert!(jobs.borrow().is_empty(), "nothing prints");
+}
+
+// ---------- the final review's fixes ----------
+
+/// Whether the radio `label` is chosen.
+fn radio_on(h: &PrintHarness, label: &str) -> bool {
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+
+#[test]
+fn current_page_follows_the_active_artboard_when_the_dialog_opens_again() {
+    use egui::accesskit::Role;
+    let (mut app, jobs) = app();
+    // Artboard 2 is portrait: the shape of the page printed says which artboard it is.
+    app.run("artboard.setProps", json!({"index": 1, "width": 90, "height": 120})).unwrap();
+    crate::panels::artboards::select(&mut app, 0);
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    h.get_by_role_and_label(Role::RadioButton, "Current Page").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Print").click();
+    h.run_steps(3);
+    assert!(h.state().ui.dialog.is_none());
+    assert_eq!(page_shapes(&jobs.borrow()[0].2), [true], "artboard 1");
+    // On artboard 2, Ctrl+P then Enter prints artboard 2: Current Page is the page you are on.
+    crate::panels::artboards::select(h.state_mut(), 1);
+    h.state_mut().run("file.print", json!({})).unwrap();
+    h.run_steps(3);
+    assert!(radio_on(&h, "Current Page"), "Current Page, not Pages: 1");
+    assert_eq!(print_field(&h, "range"), "2");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().ui.dialog.is_none());
+    assert_eq!(page_shapes(&jobs.borrow()[1].2), [false], "artboard 2");
+    // Pages typed stay the pages typed, even when they are the page you are on.
+    crate::panels::artboards::select(h.state_mut(), 2);
+    h.state_mut().run("file.print", json!({})).unwrap();
+    h.run_steps(3);
+    assert!(radio_on(&h, "Current Page"));
+    h.get_by_role_and_label(Role::RadioButton, "Pages:").click();
+    h.run_steps(3);
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("range".into(), json!("1"));
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Print").click();
+    h.run_steps(3);
+    crate::panels::artboards::select(h.state_mut(), 0);
+    h.state_mut().run("file.print", json!({})).unwrap();
+    h.run_steps(3);
+    assert!(radio_on(&h, "Pages:"), "Pages: 1 on artboard 1 is still Pages");
+    assert_eq!(print_field(&h, "range"), "1");
+}
+
+#[test]
+fn a_preset_saved_with_current_page_keeps_no_page_number() {
+    use egui::accesskit::Role;
+    let (mut printing, _) = app();
+    crate::panels::artboards::select(&mut printing, 1);
+    printing.run("file.print", json!({})).unwrap();
+    let mut h = harness(printing);
+    h.get_by_role_and_label(Role::RadioButton, "Current Page").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Save As…").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Save").click();
+    h.run_steps(3);
+    let preset = &h.state().session.prefs.print_presets[0];
+    assert_eq!(preset.settings.artboards, vectorcraft_pdf::PrintArtboards::All, "no fixed page in the preset");
+    // The dialog still prints the page you are on, and says it is that preset.
+    assert!(radio_on(&h, "Current Page"));
+    assert_eq!(value_of(&h, "Print style:"), "Print Preset 1");
+    // A preset's own range is pages typed, even when it is the page you are on.
+    h.state_mut().run("print.presets.save", json!({"name": "Second", "settings": {"artboards": "range", "range": "2"}})).unwrap();
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("preset".into(), json!("Second"));
+    h.run_steps(3);
+    assert!(radio_on(&h, "Pages:"));
+    assert_eq!(value_of(&h, "Print style:"), "Second");
+    // The preset editor saves Current Page the same way.
+    let (mut editor, _) = app();
+    editor.run("ui.printPresetDialog", json!({"preset": "[Default]"})).unwrap();
+    let mut h = harness(editor);
+    h.get_by_role_and_label(Role::RadioButton, "Current Page").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Save Preset").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.prefs.print_presets[0].settings.artboards, vectorcraft_pdf::PrintArtboards::All);
+}
+
+#[test]
+fn enter_after_a_click_on_a_tab_prints() {
+    use egui::accesskit::Role;
+    let (mut app, jobs) = app();
+    app.run("file.print", json!({})).unwrap();
+    let mut h = harness(app);
+    h.get_by_role_and_label(Role::Tab, "Tab Layout, 4 of 6").click();
+    h.run_steps(3);
+    assert!(h.get_by_role_and_label(Role::Tab, &chosen("Layout", 4)).is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().ui.dialog.is_none(), "Enter on a tab is Print");
+    assert_eq!(jobs.borrow().len(), 1);
+    // Print blocked: Enter on a tab does nothing.
+    let (app, jobs) = sized_app(1, 255, 142);
+    let mut h = print_harness(app, "General", json!({"media": "a4", "imposition": {"columns": 3, "rows": 6}}));
+    h.get_by_role_and_label(Role::Tab, "Tab Layout, 4 of 6").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.kind.as_str()), Some(KIND));
+    assert!(jobs.borrow().is_empty());
+}
+
+#[test]
+fn print_as_bitmap_is_on_general_and_composite() {
+    use egui::accesskit::Role;
+    let (app, _) = app();
+    let mut h = print_harness(app, "General", json!({}));
+    let on = |h: &PrintHarness| h.get_by_role_and_label(Role::CheckBox, "Print as Bitmap").accesskit_node().toggled();
+    assert_eq!(on(&h), Some(egui::accesskit::Toggled::False));
+    click_scrolled(&mut h, Role::CheckBox, "Print as Bitmap");
+    assert_eq!(print_field(&h, "advanced")["printAsBitmap"], true, "the same setting as Composite's");
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("__section".into(), json!("Composite"));
+    h.run_steps(3);
+    assert_eq!(on(&h), Some(egui::accesskit::Toggled::True), "Composite shows it on");
+}
+
+#[test]
+fn layout_has_the_grid_cut_marks() {
+    use egui::accesskit::Role;
+    // A 1 × 1 grid: no cut lines to mark, as in Print Preview.
+    let h = layout_harness(Value::Null);
+    assert!(h.get_by_role_and_label(Role::CheckBox, "Cut marks").accesskit_node().is_disabled());
+    let mut h = layout_harness(json!({"columns": 2, "rows": 1}));
+    let on = |h: &PrintHarness| h.get_by_role_and_label(Role::CheckBox, "Cut marks").accesskit_node().toggled();
+    assert_eq!(on(&h), Some(egui::accesskit::Toggled::True), "on unless turned off");
+    click_scrolled(&mut h, Role::CheckBox, "Cut marks");
+    assert_eq!(print_field(&h, "imposition")["cutMarks"], false);
+    assert_eq!(on(&h), Some(egui::accesskit::Toggled::False));
+    assert_eq!(print_field(&h, "__undo").as_array().map(Vec::len), Some(1), "an Undo step, as the preview's");
+}
+
+#[test]
+fn the_pages_field_is_named() {
+    use egui::accesskit::Role;
+    let (app, _) = app();
+    let h = print_harness(app, "General", json!({}));
+    assert!(h.query_by_role_and_label(Role::TextInput, "Pages").is_some(), "named Pages, not by its placeholder");
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, "Pages"), "Páginas");
+}
+
+#[test]
+fn ctrl_z_after_a_preset_switch_brings_back_no_imposition_from_before_it() {
+    // The imposition 4 × 4, then 2 × 2 (Layout), then the preset Plain (two copies, no imposition).
+    let (mut app, _) = app();
+    app.run("print.presets.save", json!({"name": "Plain", "settings": {"copies": 2}})).unwrap();
+    app.run("file.print", json!({})).unwrap();
+    set(&mut app, "imposition", json!({"columns": 4, "rows": 4}));
+    let mut d = app.ui.dialog.take().unwrap();
+    let ctx = egui::Context::default();
+    super::print_preview::impose_bar::edit(&ctx, &mut d, |i| {
+        i.columns = 2;
+        i.rows = 2;
+    });
+    app.ui.dialog = Some(d);
+    set(&mut app, "preset", json!("Plain"));
+    frame(&mut app);
+    assert_eq!(dialog(&mut app).fields["copies"], 2, "Plain is loaded");
+    assert!(dialog(&mut app).fields.get("imposition").is_none_or(Value::is_null), "Plain has no imposition");
+    // Print Preview's Ctrl+Z: at most the imposition the switch replaced, never the one before.
+    super::print_preview::open_from_print(dialog(&mut app));
+    let back = super::print_preview::undo(dialog(&mut app));
+    let now = dialog(&mut app).fields.get("imposition").cloned().unwrap_or(Value::Null);
+    assert!(!back || now["columns"] == 2, "Undo brought back {now}");
+}
+
+#[test]
+fn use_the_most_that_fits_says_when_nothing_fits() {
+    use egui::accesskit::Role;
+    // An artboard larger than A4: not even one slot fits.
+    let (app, _) = sized_app(1, 1000, 1000);
+    let mut h = print_harness(app, "Issues", json!({"media": "a4", "imposition": {"columns": 2, "rows": 1}}));
+    assert!(has(&h, "Error: The 2 × 1 grid doesn't fit this sheet"));
+    click_scrolled(&mut h, Role::Button, "Use the most that fits");
+    let i = print_field(&h, "imposition");
+    assert_eq!((i["columns"].clone(), i["rows"].clone()), (json!(2), json!(1)), "unchanged");
+    assert_eq!(h.state().ui.status, "No grid of slots fits this sheet");
+    let pt = crate::i18n::lang_from_tag("pt-BR").unwrap();
+    assert_eq!(crate::i18n::tr(pt, "No grid of slots fits this sheet"), "Nenhuma grade de casas cabe nesta folha");
 }

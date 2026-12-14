@@ -585,6 +585,12 @@ pub struct UiState {
     /// and style kind has at most one pending highlight.
     #[serde(skip)]
     pub made_text_style: Vec<(u64, bool, String)>,
+    /// The Print dialog's range choice when it last kept a document's settings: the document's
+    /// uid, whether it was Current Page (else Pages), and the `range` kept. While the document
+    /// still has that range, the dialog opens on the same choice: Current Page on the artboard you
+    /// are on, Pages on the pages typed. Not saved.
+    #[serde(skip)]
+    pub print_range_choice: Vec<(u64, bool, String)>,
     /// The documents (uids) whose Missing Fonts dialog waits until no dialog is open, the next one to
     /// show first ([`crate::dialogs::settle`]).
     #[serde(skip)]
@@ -1001,6 +1007,7 @@ impl Default for UiState {
             place_link: true,
             dialog_file: None,
             made_text_style: vec![],
+            print_range_choice: vec![],
             pending_fonts: vec![],
             fonts_dialog: None,
             dialog_search: None,

@@ -34,7 +34,10 @@ pub(in crate::dialogs) fn summary_line(d: &Dialog, pv: &Result<Value, String>, h
             let (text, problem) = print_summary::line(v, &destination(d), copies);
             (text, problem || problems)
         }
-        Err(e) => (crate::i18n::msg(e), true),
+        // Said as the Issues tab says it: the grid that doesn't fit in the UI's language, else the
+        // engine's reason without the command's prefix.
+        Err(e) if impose_bar::doesnt_fit(e) => (impose_bar::doesnt_fit_text(&impose_bar::current(d), None), true),
+        Err(e) => (issues_tab::reason(e), true),
     }
 }
 
