@@ -190,10 +190,10 @@ Everything on the sheet comes from `print.preview`: the window lays nothing out 
   hundredth: 2.4 mm shows 2.4), a Cut marks checkbox (`imposition.cutMarks`, on by default,
   disabled on a 1 × 1 grid) and Most That Fits (`print.imposition.most`); Pages row with the fill
   (one sheet per page, Choose per slot, in sequence) and Undo. A grid that doesn't fit the paper
-  puts a red band above the sheet (Use C × R, Undo) and turns Print off ("Doesn't fit the sheet"); a slot that asks for a page the document
-  doesn't have makes it "Print anyway (1 problem)". Undo keeps the last 100 `imposition` values
-  of the window (the bar's changes, the slots' pages, and a print preset that changed the
-  imposition) and never reaches the document.
+  puts a red band above the sheet (Use C × R, Undo) and turns Print off ("Doesn't fit the
+  sheet"); a slot that asks for a page the document doesn't have makes it "Print anyway (1
+  problem)". Undo keeps the last 100 `imposition` values of the window (the bar's changes, the
+  slots' pages, and a print preset that changed the imposition) and never reaches the document.
 - **Choosing the page of each slot** (fill Choose per slot): click picks a slot, Shift-click the
   rectangle from the last one, Ctrl-click adds or takes one away, a drag on the sheet draws a box,
   the C1… and L1… headers pick a column or a row. A button per page of the document ("1 · name")
@@ -248,15 +248,18 @@ has the same tabs, without Destination, with the preset's name where the Print s
   system has `print.printers.setup`), Orientation, and Print to File. Orientation reads "Printer
   default (X)", where X is the orientation of the first previewed sheet: the engine has no real
   printer default to ask. Print range: Current Document, Current Page or Pages (a typed range),
-  with Ignore Artboards turning the range off and giving it back when turned off again. Copies,
-  with a Collate drawing. Print style and Save As… (renamed from "Print Preset:" and "Save
-  Preset…", in Print Preview as well).
+  with Ignore Artboards turning the range off and giving it back when turned off again. Current
+  Page follows the page you are on: the choice is remembered per document for the session (not
+  in the saved settings), so reopening the dialog on another artboard, then Enter, prints that
+  artboard; a print preset saved with Current Page keeps it as Current Document. Copies, with a
+  Collate drawing. Print as Bitmap, the same setting as Composite's. Print style and Save As…
+  (renamed from "Print Preset:" and "Save Preset…", in Print Preview as well).
 - **Color, Composite, Prepress.** Color holds colour management. Composite holds the output, the
   inks of separations, graphics, Print as Bitmap, overprints and the flattener preset. Prepress
   holds the marks, the bleed and the unprintable margin.
 - **Layout.** Paper, orientation, layers, placement, scaling, tiling and an Imposition group:
-  the grid and the gaps, with the same fields and limits as Print Preview's bar, and Edit in
-  Print Preview… to go to the big window. Ignore Artboards is a checkbox here. Tiling (Overlap,
+  the grid, the gaps and Cut marks, with the same fields and limits as Print Preview's bar (Cut
+  marks off on a 1 × 1 grid), and Edit in Print Preview… to go to the big window. Ignore Artboards is a checkbox here. Tiling (Overlap,
   Tile Range) stays enabled while imposition is on: the engine decides what the two do together.
 - **Issues.** Each problem is an Error or a Warning in words, beside the alert icon (colour is
   never the only signal), with its fix when there is one: "Go to slot N" (a slot asking for a
@@ -271,7 +274,8 @@ has the same tabs, without Destination, with the preset's name where the Print s
 - **Apply instead of Done.** Apply keeps the settings with the document (`print.setup`, only
   when they changed, so looking leaves a document unchanged) and the dialog stays open. Cancel
   keeps nothing more than the last Apply. Enter inside a focused field commits that field only;
-  Enter on no control prints, as a freshly opened dialog always did.
+  Enter on no control, or on a tab (a click on a tab focuses it), prints, as a freshly opened
+  dialog always did.
 - **Where the old sections went.** `__section` still takes the names the dialog had before the
   tabs and shows the tab their content went to: Color Management → Color; Output, Graphics and
   Advanced → Composite; Marks and Bleed → Prepress; Summary → Issues. Advanced was split: the
@@ -283,11 +287,12 @@ has the same tabs, without Destination, with the preset's name where the Print s
   UI-only fields: `__section`, `__sheet` (the sheet the thumbnail shows, 0-based), `__thumbnail`
   (false hides the panel), and `__artboards`, `__pagesText` and `__pages` for the range choices.
 - **Not shown, and why.** Status, Location and Comment: the engine has no such data to show.
-  Print as Bitmap isn't on General: it stays on Composite, where Advanced's other output
-  options went. The ? button does nothing because there is no print help page.
-- Known: an Error item shows the engine's own English prefix (for example "invalid parameters
-  for `print.preview`: …"), as it did in the old Summary. The alert icon (⚠) falls back to the
-  app's own icon when the font lacks the glyph.
+  The ? button does nothing because there is no print help page.
+- **Issues in the UI's language.** A slot without its page and a grid that doesn't fit are said
+  by the dialog from the engine's numbers (the latter as Print Preview's band says it); other
+  problems show the engine's text without the command's prefix. When not even one slot fits,
+  "Use the most that fits" says so in the status bar instead of doing nothing. The alert icon
+  (⚠) falls back to the app's own icon when the font lacks the glyph.
 
 ## Fork identity and native control (local setup, 2026-11-05)
 

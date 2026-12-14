@@ -769,7 +769,11 @@ settings. Its fields are the `print.setup` settings (`copies`, `artboards`, `ran
 `toFile` (save the job as a PDF), and the UI-only `__section` (the tab shown: General, Color, Composite, Layout,
 Prepress, Issues; the section names of before still lead to their tab: Marks and Bleed → Prepress, Output, Graphics and
 Advanced → Composite, Color Management → Color, Summary → Issues), `__sheet` (the sheet the thumbnail beside the tabs
-shows, 0-based) and `__thumbnail` (false hides that thumbnail, as the ↗ button does). `ui.dialog.confirm` is Print, as
+shows, 0-based), `__thumbnail` (false hides that thumbnail, as the ↗ button does), and the General tab's range
+choices: `__pages` (true: Pages, the range typed, is chosen rather than Current Page), `__pagesText` (the pages typed,
+kept while Current Page is chosen) and `__artboards` (the range choice Ignore Artboards replaced, given back when it is
+turned off). Current Page is `artboards: range` with the active artboard's number; the dialog remembers that choice per
+document for the session (not in the settings), so it opens on the artboard active then. `ui.dialog.confirm` is Print, as
 before: it keeps the settings with the document (`print.setup`, one undo step) and prints them: to the printer through
 the system's print queue (the web: the browser's print dialog), else, with `toFile` or no printing available, a save
 panel for the PDF; the dialog closes. With `apply: true` it is Apply (the dialog's Apply button): it only keeps the
@@ -779,7 +783,7 @@ nothing (no undo step, the document unchanged); both flags hold for that one con
 closes keeping nothing more than what was applied. Settings that can't print (a missing artboard, a range of no tiles, a
 grid the paper can't hold) answer with an error and keep the dialog open. `file.print {settings?, printer?, toFile?, path?}`
 prints without the dialog; `print.printers` lists the printers and `print.printerSetup {printer?}` opens their system
-settings (Setup…). Desktop submission returns `{background: true, printed: false, printer, status}`
+settings (the General tab's gear button, named "Printer settings"). Desktop submission returns `{background: true, printed: false, printer, status}`
 while the spooler runs on a worker. `ui.inspect` lists it under `background`; completion or refusal
 appears in `ui.status`. Quit waits for submissions. PDF/PostScript export and the browser's print
 dialog retain their existing command results.
